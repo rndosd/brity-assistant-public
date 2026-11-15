@@ -3194,7 +3194,7 @@ for (const input of skinInputs) input.addEventListener('change', () => { if (inp
 
 
 
-const FONTS = ['skin', 'pretendard', 'dodum', 'nanumsquare', 'plex', 'batang'];
+const FONTS = ['skin', 'pretendard', 'dodum', 'nanumsquare', 'plex', 'maruburi', 'batang'];
 const fontInputs = [...document.querySelectorAll('input[name="font"]')];
 function applyFont(font) {
   const value = FONTS.includes(font) ? font : 'skin';
