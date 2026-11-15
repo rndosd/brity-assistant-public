@@ -3193,7 +3193,8 @@ applySkin(document.documentElement.dataset.skin);
 for (const input of skinInputs) input.addEventListener('change', () => { if (input.checked) applySkin(input.value); });
 
 
-const FONTS = ['skin', 'pretendard', 'dodum', 'nanumsquare', 'plex'];
+
+const FONTS = ['skin', 'pretendard', 'dodum', 'nanumsquare', 'plex', 'batang'];
 const fontInputs = [...document.querySelectorAll('input[name="font"]')];
 function applyFont(font) {
   const value = FONTS.includes(font) ? font : 'skin';
