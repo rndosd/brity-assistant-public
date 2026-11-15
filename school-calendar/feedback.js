@@ -4,9 +4,10 @@
 
 
 const FORM = {
-  action: '', // https://docs.google.com/forms/d/e/<폼 ID>/formResponse
-  message: '', // entry.<번호> — 의견(긴 답변)
-  info: '' // entry.<번호> — 앱 정보(짧은 답변)
+
+  action: 'https://docs.google.com/forms/d/e/1FAIpQLSdtAOqZgYJ4d7CRvYItphKuhKTDv3xx1ShnqAa729V6-1IuAA/formResponse',
+  message: 'entry.1744634059', // 의견(장문형)
+  info: 'entry.1101122569' // 앱 정보(단답형)
 };
 
 const MAX_MESSAGE = 2000;
