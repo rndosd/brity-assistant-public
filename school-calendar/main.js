@@ -81,7 +81,7 @@ const store = new CalendarStore({
 
 function snapshot() {
   const saved = store.snapshot();
-  return { ...saved, appVersion: app.getVersion(), shortcutAvailable: !!portableRoot && fs.existsSync(path.join(portableRoot, 'Brity Messenger Calendar.exe')), update: { enabled: updatesEnabled, status: update.status, version: update.version ?? null, changes: update.changes ?? [], error: update.error ?? null }, whatsNew, rangeImport, demo: !!demo, factchatOffered: factchatOffered(), factchatGuideAvailable, collector: { status: collector.status, managed: collector.managed, checkedAt: collectorCheckedAt, imported: lastImported }, activity, collectorAvailable: !demo && !store.inboxOverride, chatRefreshFailed, chatCollection: selectedChatCollection(saved.chatRooms) };
+  return { ...saved, appVersion: app.getVersion(), shortcutAvailable: !!portableRoot && fs.existsSync(path.join(portableRoot, 'Brity Messenger Calendar.exe')), loginStart: loginStartState(), update: { enabled: updatesEnabled, status: update.status, version: update.version ?? null, changes: update.changes ?? [], error: update.error ?? null }, whatsNew, rangeImport, demo: !!demo, factchatOffered: factchatOffered(), factchatGuideAvailable, collector: { status: collector.status, managed: collector.managed, checkedAt: collectorCheckedAt, imported: lastImported }, activity, collectorAvailable: !demo && !store.inboxOverride, chatRefreshFailed, chatCollection: selectedChatCollection(saved.chatRooms) };
 }
 
 function publish() {
@@ -782,6 +782,12 @@ function bindHandlers() {
       pausingCollector = false;
     }
   });
+  bind('login-start', enabled => {
+    if (!loginStartAvailable()) throw new CalendarError('배포용 폴더에서 연 캘린더에서만 켤 수 있습니다.');
+    app.setLoginItemSettings({ openAtLogin: !!enabled, path: launcherPath, args: [] });
+    if (loginStartState().enabled !== !!enabled) throw new CalendarError('Windows 시작 프로그램에 등록하지 못했습니다. 학교 PC 정책을 확인해 주세요.');
+    return snapshot();
+  });
   // 바탕 화면 바로 가기: 배포 폴더의 실행기(아이콘 있음)를 가리킨다.
   bind('shortcut-create', async () => {
     const launcher = portableRoot && path.join(portableRoot, 'Brity Messenger Calendar.exe');
@@ -832,6 +838,19 @@ function createWindow() {
   window.webContents.on('will-navigate', event => event.preventDefault());
   window.webContents.session.setPermissionRequestHandler((_contents, _permission, reply) => reply(false));
   void window.loadFile(view);
+}
+
+
+
+
+const launcherPath = portableRoot ? path.join(portableRoot, 'Brity Messenger Calendar.exe') : null;
+function loginStartAvailable() {
+  return !demo && process.platform === 'win32' && !!launcherPath && fs.existsSync(launcherPath);
+}
+function loginStartState() {
+  if (!loginStartAvailable()) return { available: false, enabled: false };
+  try { return { available: true, enabled: app.getLoginItemSettings({ path: launcherPath, args: [] }).openAtLogin === true }; }
+  catch { return { available: true, enabled: false }; }
 }
 
 // 작업 표시줄에서 캘린더 아이콘으로 묶이게 한다.
