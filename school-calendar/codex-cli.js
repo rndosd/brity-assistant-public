@@ -34,15 +34,27 @@ function codexCommand(executable, args) {
 
 
 
+
+
+const CONFIG_ERROR = /error loading config|unknown variant|unknown field|invalid configuration/i;
+
 function loginState(executable, { timeoutMs = 20_000, run = spawn } = {}) {
   return new Promise(resolve => {
     const { file, args, verbatim } = codexCommand(executable, ['login', 'status']);
     let child;
-    try { child = run(file, args, { windowsHide: true, cwd: os.homedir(), stdio: 'ignore', windowsVerbatimArguments: verbatim }); }
+    try { child = run(file, args, { windowsHide: true, cwd: os.homedir(), stdio: ['ignore', 'pipe', 'pipe'], windowsVerbatimArguments: verbatim }); }
     catch { resolve('unusable'); return; }
+    let log = '';
+    const keep = chunk => { if (log.length < 8 * 1024) log += chunk; };
+    child.stdout?.on('data', keep);
+    child.stderr?.on('data', keep);
     const timer = setTimeout(() => { child.kill(); resolve('out'); }, timeoutMs);
     child.on('error', () => { clearTimeout(timer); resolve('unusable'); });
-    child.on('close', code => { clearTimeout(timer); resolve(code === 0 ? 'in' : 'out'); });
+    child.on('close', code => {
+      clearTimeout(timer);
+      if (code === 0) return resolve('in');
+      resolve(CONFIG_ERROR.test(log) ? 'unusable' : 'out');
+    });
   });
 }
 
