@@ -62,7 +62,14 @@ function runCollector(mode, { scriptsDir, chatDirectory, roomKeys, signal, force
     // 답장: 옛 쪽지는 목록을 내려 가며 찾는다.
     if (reply) options.timeout = 90_000;
     const child = execFile(powershell, args, options, (error, stdout) => {
-      if (error) return resolve(goe ? { ...unavailable, goeReason: 'script-error' } : unavailable);
+      if (error) {
+        if (!goe) return resolve(unavailable);
+        const failed = { ...unavailable, goeReason: 'script-error' };
+
+
+        if (mode === 'Inspect') return resolve(failed);
+        return void runCollector('Inspect', { scriptsDir, goe: true }).then(() => resolve(failed), () => resolve(failed));
+      }
       try {
         const result = JSON.parse(stdout);
         if (!statuses.has(result.status) || (result.inboxDir !== null && !path.isAbsolute(result.inboxDir))) return resolve(unavailable);
