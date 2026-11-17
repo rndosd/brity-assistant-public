@@ -88,7 +88,9 @@ function Copy-AppCode([string]$appOut) {
   foreach ($f in $files) { Copy-Item (Join-Path $app $f) $appOut }
   Copy-Guides $appOut
   Copy-Item (Join-Path $app 'renderer') $appOut -Recurse
-  Copy-Item (Join-Path $app 'assets') $appOut -Recurse -ErrorAction SilentlyContinue
+
+  New-Item -ItemType Directory -Force (Join-Path $appOut 'assets') | Out-Null
+  Copy-Item (Join-Path $app 'assetsapp.*') (Join-Path $appOut 'assets')
   Set-Content (Join-Path $appOut 'package.json') ('{"name":"school-calendar-portable","version":"' + $version + '","main":"portable-entry.cjs","private":true}') -Encoding ascii
 @'
 'use strict';
