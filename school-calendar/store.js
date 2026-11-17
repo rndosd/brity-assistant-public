@@ -200,11 +200,24 @@ async function readJson(file) {
   return JSON.parse((await fs.readFile(file, 'utf8')).replace(/^\uFEFF/, ''));
 }
 
+
+
+const RENAME_RETRY = new Set(['EPERM', 'EACCES', 'EBUSY']);
+async function renameWithRetry(from, to) {
+  for (let attempt = 0; ; attempt++) {
+    try { return await fs.rename(from, to); }
+    catch (error) {
+      if (!RENAME_RETRY.has(error?.code) || attempt >= 9) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 15 * (attempt + 1)));
+    }
+  }
+}
+
 async function atomicWrite(file, data) {
   const temporary = `${file}.${randomUUID()}.tmp`;
   try {
     await fs.writeFile(temporary, data, { encoding: 'utf8', flag: 'wx' });
-    await fs.rename(temporary, file);
+    await renameWithRetry(temporary, file);
   } finally {
     await fs.unlink(temporary).catch(() => {});
   }
