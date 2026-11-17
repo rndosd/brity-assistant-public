@@ -69,7 +69,8 @@ const updatesEnabled = !demo && !!portableRoot;
 let update = { status: 'idle' };
 let updateRun = null;
 let whatsNew = null;
-const UPDATE_EVERY = 6 * 60 * 60 * 1000;
+
+const UPDATE_EVERY = 60 * 60 * 1000;
 
 function userDownloads() {
   if (demo || process.env.SCHOOL_CALENDAR_INBOX_DIR) return undefined;
