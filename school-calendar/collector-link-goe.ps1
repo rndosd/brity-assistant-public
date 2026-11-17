@@ -87,8 +87,11 @@ try {
     }
     if ($Mode -eq 'Reply' -and $collected) { $result.reply = $collected.reply }
     if ($collected -and $collected.busyReason) { $result.busyReason = $collected.busyReason }
+
+    if ($collected -and $collected.reason) { $result.reason = [string]$collected.reason }
 } catch {
     $result.status = 'unavailable'
+    $result.reason = 'script-error'
 } finally {
     if ($locked) { $mutex.ReleaseMutex() }
     if ($mutex) { $mutex.Dispose() }
