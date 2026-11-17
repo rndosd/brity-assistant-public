@@ -90,7 +90,7 @@ function Copy-AppCode([string]$appOut) {
   Copy-Item (Join-Path $app 'renderer') $appOut -Recurse
 
   New-Item -ItemType Directory -Force (Join-Path $appOut 'assets') | Out-Null
-  Copy-Item (Join-Path $app 'assetsapp.*') (Join-Path $appOut 'assets')
+  foreach ($icon in 'app.ico','app.png','app.svg') { Copy-Item (Join-Path (Join-Path $app 'assets') $icon) (Join-Path $appOut 'assets') -ErrorAction Stop }
   Set-Content (Join-Path $appOut 'package.json') ('{"name":"school-calendar-portable","version":"' + $version + '","main":"portable-entry.cjs","private":true}') -Encoding ascii
 @'
 'use strict';
