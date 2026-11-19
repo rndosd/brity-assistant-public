@@ -106,6 +106,8 @@ function Invoke-Tick {
     $out = (& powershell.exe @a | Out-String)
 
     $why = if ($out -match 'reason=([a-z][a-z-]{1,40})') { ' reason=' + $Matches[1] } else { '' }
+
+    if ($out -match '(?m)^view=(classic|one)\s*$') { $why += ' view=' + $Matches[1] }
     if ($out -notmatch 'opened=(\d+)') { return ('error: ' + (Norm $out)) }
     if ([int]$Matches[1] -eq 0) { return 'no-new-notes' }
     $j = Get-Content (Join-Path $inbox 'latest.json') -Raw -Encoding utf8 | ConvertFrom-Json

@@ -62,8 +62,9 @@ function runCollector(mode, { scriptsDir, chatDirectory, roomKeys, signal, force
     // 기간 세기는 쪽지 목록을 끝까지 내려 가며 읽는다(한 번에 5줄쯤, 약 1초).
     if (mode === 'RangePreview') options.timeout = 180_000;
     if (mode === 'ChatRooms') options.maxBuffer = 512 * 1024;
-    // 답장: 옛 쪽지는 목록을 내려 가며 찾는다.
-    if (reply) options.timeout = 90_000;
+
+
+    if (reply) options.timeout = 180_000;
     const child = execFile(powershell, args, options, (error, stdout) => {
       if (error) {
         if (!goe) return resolve(unavailable);
@@ -96,6 +97,8 @@ function runCollector(mode, { scriptsDir, chatDirectory, roomKeys, signal, force
         }
         if (goe && (result.busyReason === 'note-open' || result.busyReason === 'in-goe')) value.busyReason = result.busyReason;
         if (!goe && !chatMode && BRITY_REASONS.has(result.reason)) value.brityReason = result.reason;
+
+        if (!goe && !chatMode && (result.view === 'classic' || result.view === 'one')) value.brityView = result.view;
         if (mode === 'Range' || mode === 'RangePreview') {
           Object.assign(value, {
             visible: count(result.visible), matched: count(result.matched), fresh: count(result.fresh), unknown: count(result.unknown),
