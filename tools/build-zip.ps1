@@ -82,11 +82,15 @@ function Copy-Guides([string]$destination) {
 
 function Copy-AppCode([string]$appOut) {
   New-Item -ItemType Directory -Force $appOut | Out-Null
-  $files = 'ai-provider.js','anthropic-api.js','backup.js','chat-batches.js','chat-decisions.js','claude-cli.js','codex-cli.js','collector-link.js','demo.js','feedback.js','main.js','note-text.js','preload.js','refine.js','store.js','updater.js','work-prompt.js',
+  $files = 'ai-provider.js','anthropic-api.js','backup.js','chat-batches.js','chat-decisions.js','claude-cli.js','codex-cli.js','collector-link.js','demo.js','feedback.js','main.js','neis.js','note-text.js','preload.js','refine.js','store.js','updater.js','work-prompt.js',
            'resolve-codex.ps1','update-apply.ps1','refinement-schema.json','rules-seed.md','CHANGES.json'
   if ($Goe) { $files += 'collector-link-goe.ps1' }
   else { $files += 'chat-journal.ps1','collect-chats.ps1','collector-link.ps1' }
   foreach ($f in $files) { Copy-Item (Join-Path $app $f) $appOut }
+
+  Copy-Item (Join-Path $app 'google-calendar.js') $appOut
+  $googleClient = Join-Path $app 'google-client.json'
+  if (Test-Path -LiteralPath $googleClient) { Copy-Item -LiteralPath $googleClient $appOut } else { Write-Warning 'google-client.json이 없어 이 판에서는 구글 캘린더 연결이 숨겨집니다.' }
   Copy-Guides $appOut
   Copy-Item (Join-Path $app 'renderer') $appOut -Recurse
 
