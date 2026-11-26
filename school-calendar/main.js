@@ -265,10 +265,9 @@ function savedApiKey(connection) {
 
 // 일반판과 소스 실행에서는 기존 팩트챗 연결만 유지한다.
 const seoryongEdition = process.env.SCHOOL_CALENDAR_SEORYONG === '1';  // GOE판과 함께 쓸 수 있다(GOE 서룡판)
-// 연결 안내 영상 주소를 확정하면 이 값 한 곳에 HTTPS 주소를 넣는다.
-const AGENT_GUIDE_VIDEO_URL = '';
-const agentGuideVideo = URL.parse(AGENT_GUIDE_VIDEO_URL);
-const agentGuideVideoAvailable = agentGuideVideo?.protocol === 'https:';
+const agentGuidePage = 'AI-연결-안내-영상.html';
+const agentGuideVideoAvailable = fs.existsSync(path.join(__dirname, agentGuidePage)) &&
+  fs.existsSync(path.join(__dirname, '사용-설명서-파일', 'ai-work.mp4'));
 
 const factchatGuideUrl = URL.canParse(process.env.SCHOOL_CALENDAR_FACTCHAT_GUIDE)
   ? new URL(process.env.SCHOOL_CALENDAR_FACTCHAT_GUIDE) : null;
@@ -1041,16 +1040,13 @@ function bindHandlers() {
       if (failure) throw new CalendarError('안내서를 열지 못했습니다. 앱 폴더의 Claude-API-연결-안내.html을 직접 열어 주세요.');
       return;
     }
-    if (page === 'agent-video' && agentGuideVideoAvailable) {
-      await shell.openExternal(agentGuideVideo.href);
-      return;
-    }
+    if (page === 'agent-video' && !agentGuideVideoAvailable) throw new CalendarError('앱 폴더에서 안내 영상 파일을 찾을 수 없습니다.');
     if (page === 'factchat' && factchatGuideAvailable) {
       await shell.openExternal(factchatGuideUrl.href);
       return;
     }
     // CLI 방식은 앱 폴더의 한국어 안내서를 연다(설치·로그인이 막혔을 때 따라 하는 순서).
-    const localGuides = { claude: 'Claude-연결-안내.html', codex: 'Codex-연결-안내.html', 'openai-guide': 'API-연결-안내.html', start: '처음-시작-안내.html', manual: '사용-설명서.html' };
+    const localGuides = { claude: 'Claude-연결-안내.html', codex: 'Codex-연결-안내.html', 'openai-guide': 'API-연결-안내.html', start: '처음-시작-안내.html', manual: '사용-설명서.html', 'agent-video': agentGuidePage };
     if (Object.hasOwn(localGuides, page)) {
       const failure = await shell.openPath(path.join(__dirname, localGuides[page]));
       if (failure) throw new CalendarError(`안내서를 열지 못했습니다. 앱 폴더의 ${localGuides[page]}을 직접 열어 주세요.`);
