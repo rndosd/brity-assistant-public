@@ -85,6 +85,7 @@ function Copy-Guides([string]$destination) {
     [IO.File]::WriteAllText((Join-Path $destination $name), $guide, (New-Object Text.UTF8Encoding($false)))
   }
   Copy-Item -LiteralPath (Join-Path $app '사용-설명서.html') -Destination $destination
+  Copy-Item -LiteralPath (Join-Path $app 'AI-연결-안내-영상.html') -Destination $destination
   Copy-Item -LiteralPath (Join-Path $app '사용-설명서-파일') -Destination $destination -Recurse
 }
 
