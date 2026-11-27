@@ -64,7 +64,7 @@ test('끝낸 일정은 구글에서도 완료로 표시하고 알림을 뺀다',
   const task = { type: '할 일', title: '협의', done: false };
   const entry = { date: '2026-12-27', label: '협의', kind: '그날', time: '15:00' };
   const event = eventBody(task, { ...entry, done: true });
-  assert.equal(event.summary, '✓협의');
+  assert.equal(event.summary, '✓ 협의');
   assert.deepEqual(event.reminders.overrides, []);
   assert.equal(eventBody({ ...task, done: true }, entry).summary, '협의');
 });
@@ -78,18 +78,18 @@ const tasks = () => [
 
 test('보낼 일정: 숨김·후보는 빼고, 연결 전에 끝난 일정도 뺀다', () => {
   const list = desiredEvents([...tasks(), { id: uuid(5), type: '할 일', title: '옛 일', done: false, dates: [{ date: '2026-10-01', label: '옛 일', kind: '그날' }] }], '2026-11-01');
-  assert.deepEqual(list.map(e => [e.which, e.body.summary]), [['todo', '⏰참여율 제출'], ['info', '보안 점검']]);
+  assert.deepEqual(list.map(e => [e.which, e.body.summary]), [['todo', '참여율 제출'], ['info', '보안 점검']]);
 });
 
-test('모양: 교시는 제목 뒤, 시간은 시간 일정, 끝냄은 회색 ✓, 메모는 보내지 않는다', () => {
+test('모양: 교시는 제목 앞, 시간은 시간 일정, 끝냄은 회색 ✓, 메모는 보내지 않는다', () => {
   const task = { id: uuid(9), type: '할 일', title: '협의', memo: '학생 이름', important: true, done: false, dates: [] };
-  assert.equal(eventBody(task, { date: '2026-12-01', label: '협의', kind: '그날', time: '6교시' }).summary, '★협의 (6교시)');
+  assert.equal(eventBody(task, { date: '2026-12-01', label: '협의', kind: '그날', time: '6교시' }).summary, '6교시 협의');
   const timed = eventBody(task, { date: '2026-12-01', label: '협의', kind: '그날', time: '15:30' });
   assert.equal(timed.start.dateTime, '2026-12-01T15:30:00');
   assert.equal(timed.colorId, '11');
   assert.doesNotMatch(timed.description, /학생 이름/);
   const done = eventBody(task, { date: '2026-12-01', label: '협의', kind: '까지', done: true });
-  assert.equal(done.summary, '✓협의');
+  assert.equal(done.summary, '✓ 협의');
   assert.equal(done.colorId, '8');
   assert.deepEqual(eventBody(task, { date: '2026-12-01', end: '2026-12-03', label: '주간', kind: '기간' }).end, { date: '2026-12-04' });
 });
@@ -97,16 +97,16 @@ test('모양: 교시는 제목 뒤, 시간은 시간 일정, 끝냄은 회색 �
 test('맞춰 놓기: 넣고, 다시 해도 그대로, 고치면 고치고, 숨기면 지운다', async () => {
   const { sync, google, box } = setup(tasks());
   await sync.push();
-  assert.deepEqual(google.live().map(e => e.summary).sort(), ['⏰참여율 제출', '보안 점검']);
+  assert.deepEqual(google.live().map(e => e.summary).sort(), ['보안 점검', '참여율 제출']);
   const calls = google.db.calls.length;
   await sync.push();
   assert.equal(google.db.calls.filter((_, i) => i >= calls).filter(m => m !== 'GET').length, 0, '바뀐 게 없으면 쓰지 않는다');
   box.tasks = box.tasks.map(t => t.id === uuid(1) ? { ...t, dates: [{ ...t.dates[0], done: true }] } : t);
   await sync.push();
-  assert.ok(google.live().some(e => e.summary === '✓참여율 제출'));
+  assert.ok(google.live().some(e => e.summary === '✓ 참여율 제출'));
   box.tasks = box.tasks.map(t => t.id === uuid(2) ? { ...t, type: '없음' } : t);
   await sync.push();
-  assert.deepEqual(google.live().map(e => e.summary), ['✓참여율 제출']);
+  assert.deepEqual(google.live().map(e => e.summary), ['✓ 참여율 제출']);
 });
 
 test('구글에서 지운 일정은 되살리지 않고, 종류를 바꾸면 다른 캘린더로 옮긴다', async () => {
@@ -118,7 +118,7 @@ test('구글에서 지운 일정은 되살리지 않고, 종류를 바꾸면 다
   assert.ok(!google.live().some(e => e.summary.startsWith('보안 점검')));
   box.tasks = box.tasks.map(t => t.id === uuid(1) ? { ...t, type: '알아 둘 것' } : t);
   await sync.push();
-  assert.deepEqual(google.live(), [{ cal: '학교 알림', summary: '⏰참여율 제출' }]);
+  assert.deepEqual(google.live(), [{ cal: '학교 알림', summary: '참여율 제출' }]);
 });
 
 test('연결이 끝나면(invalid_grant) 연결 끊김으로 표시하고 다시 연결을 안내한다', async () => {
@@ -153,4 +153,12 @@ test('캘린더 삭제에 실패하면 연결을 유지하고 오류를 알린�
   fail(Object.assign(new Error('request failed'), { status: 503 }));
   await assert.rejects(disconnect, /모두 지우지 못했습니다/);
   assert.equal(sync.view().connected, true);
+});
+
+test('짧은 일정명과 원래 업무명, 마감일을 보존한다', () => {
+  const body = eventBody({ type: '할 일', title: '2학기 교과 세부능력 및 특기사항 입력' },
+    { date: '2026-12-11', kind: '까지', label: '6교시 교과 세특 입력', time: '6교시' });
+  assert.equal(body.summary, '6교시 교과 세특 입력');
+  assert.match(body.description, /2학기 교과 세부능력 및 특기사항 입력/);
+  assert.match(body.description, /마감일/);
 });

@@ -22,7 +22,6 @@ const RULES = {
     todo: { name: '학교 할 일', description: '학교 업무 캘린더 앱이 넣는 할 일입니다. 고칠 때는 앱에서 고쳐 주세요.' },
     info: { name: '학교 알림', description: '학교 업무 캘린더 앱이 넣는 확인할 것입니다. 고칠 때는 앱에서 고쳐 주세요.' }
   },
-  mark: { done: '✓', important: '★', deadline: '⏰' },
   color: { important: '11', done: '8' }, // 11 토마토(빨강), 8 흑연(회색)
   reminders: { deadline: [960], allDay: [360], timed: [30], info: [], done: [] }, // 분 전. 960=전날 8시, 360=전날 18시
   timedMinutes: 60,
@@ -55,16 +54,12 @@ function eventBody(task, entry) {
   const important = task.important === true || task.pinned === true;
   const hhmm = clock(entry.time);
   const label = entry.label || task.title;
-  let mark = '';
-  if (done) mark = RULES.mark.done;
-  else {
-    if (important) mark += RULES.mark.important;
-    if (entry.kind === '까지') mark += RULES.mark.deadline;
-  }
-  // "6교시" 같은 글자 시간은 제목이 잘리지 않게 뒤에 붙인다.
-  const summary = `${mark}${label}${entry.time && !hhmm ? ` (${entry.time})` : ''}`;
+  const timeLabel = (entry.time || '').trim();
+  const showTime = timeLabel && !hhmm && !label.startsWith(timeLabel + ' ') && label !== timeLabel;
+  const summary = [done ? '✓' : '', showTime ? timeLabel : '', label].filter(Boolean).join(' ');
   const lines = [];
   if (task.title && task.title !== label) lines.push(task.title);
+  if (entry.kind === '까지') lines.push('마감일');
   lines.push('', RULES.footer);
   let start, end;
   if (hhmm && entry.kind !== '기간') {
