@@ -5,7 +5,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { test } = require('node:test');
 const { CalendarStore } = require('../store');
-const { writeZip, readZip, safeEntryName } = require('../backup');
+const { writeZip, writeBackupZip, MAX_ZIP_BYTES, readZip, safeEntryName } = require('../backup');
 
 const qaRoot = path.join(__dirname, '..', '.qa');
 const noteId = '0_202611100000000001_0';
@@ -36,6 +36,16 @@ test('ZIP 쓰기·읽기는 한글 이름과 압축·비압축 항목을 그대�
   for (const bad of ['../x', '/x', 'a\b', 'a/../b', 'C:/x', 'a/ ']) assert.equal(safeEntryName(bad), false, bad);
   assert.throws(() => readZip(writeZip([{ name: '../evil', data: Buffer.from('x') }])), /Unsafe/);
   assert.throws(() => readZip(Buffer.from('not a zip')), /Not a zip/);
+});
+
+test('압축한 ZIP 전체 크기로 한도를 검사하고 한도와 같은 크기는 허용한다', async () => {
+  const data = Buffer.alloc(8192, 1);
+  const entries = [{ name: '긴 이름/수업자료.txt', data }, { name: '다른.txt', data }];
+  const zipped = await writeBackupZip(entries);
+  assert.equal(MAX_ZIP_BYTES, 2147483648);
+  assert.ok(zipped.length < data.length);
+  assert.deepEqual(readZip(await writeBackupZip(entries, zipped.length)), entries);
+  await assert.rejects(writeBackupZip(entries, zipped.length - 1), /2GB.*저장하지 않았습니다/);
 });
 
 test('백업은 API 키를 빼고, 다른 PC에서 되돌리면 지금 자료를 먼저 떠 두고 AI 연결을 끈다', async (t) => {
@@ -89,6 +99,100 @@ test('백업은 API 키를 빼고, 다른 PC에서 되돌리면 지금 자료를
   await assert.rejects(other.restoreBackup(writeZip([{ name: 'backup.json', data: Buffer.from('{"kind":"other"}') }])), /백업 파일이 아닙니다/);
   const extra = writeZip([...readZip(buffer), { name: 'data/profile/x', data: Buffer.from('x') }]);
   await assert.rejects(other.restoreBackup(extra), /알 수 없는 항목/);
+});
+
+test('새 PC는 원본과 같은 첨부를 한 번만 받고 수정본과 원본 없는 사본도 연결한다', async t => {
+  const { root, place, makeStore } = await setup(t);
+  const first = place('pc1');
+  const downloadsDir = path.join(root, 'downloads');
+  await fs.mkdir(downloadsDir);
+  const store = await makeStore(first, { downloadsDir });
+  await store.refresh();
+  const folder = path.join(first.inboxDir, 'files', noteId);
+  await fs.mkdir(folder, { recursive: true });
+  const saved = ['같음.txt', '수정.txt', '사본만.txt'].map(name => ({ name, path: path.join(folder, name) }));
+  for (const item of saved) await fs.writeFile(item.path, item.name);
+  await writeNote(first.inboxDir, noteId, { saved });
+  const future = new Date(Date.now() + 2000);
+  await fs.utimes(path.join(first.inboxDir, 'notes', noteId + '.json'), future, future);
+  await store.refresh();
+  const id = store.snapshot().tasks.find(task => task.noteId === noteId).id;
+  await fs.writeFile(path.join(downloadsDir, '수정.txt'), '작성한 내용');
+  await fs.unlink(saved[2].path);
+  const { buffer } = await store.createBackup();
+  const files = readZip(buffer);
+  const sizes = await store.backupFileSizes();
+  assert.equal(sizes.noteBytes, files.filter(entry => /^(inbox\/files|data\/working-attachments)\//.test(entry.name))
+    .reduce((sum, entry) => sum + entry.data.length, 0));
+  const copies = files.filter(entry => entry.name.startsWith('data/working-attachments/'));
+  assert.deepEqual(copies.map(entry => path.basename(entry.name)).sort(), ['사본만.txt', '수정.txt']);
+  await fs.rename(downloadsDir, downloadsDir + '-offline');
+  const other = await makeStore(place('pc2'));
+  await other.restoreBackup(buffer);
+  await other.refresh();
+  for (const [index, expected] of ['같음.txt', '작성한 내용', '사본만.txt'].entries()) {
+    const file = (await other.attachment(id, index)).path;
+    assert.ok(file.startsWith(other.dataDir + path.sep));
+    assert.equal(await fs.readFile(file, 'utf8'), expected);
+  }
+  assert.equal(await fs.readFile(path.join(other.inboxDir, 'files', noteId, '수정.txt'), 'utf8'), '수정.txt');
+  await fs.writeFile((await other.attachment(id, 0)).path, '복원 뒤 수정');
+  const again = readZip((await other.createBackup()).buffer);
+  assert.ok(again.some(entry => entry.name.endsWith('/같음.txt') && entry.data.toString() === '복원 뒤 수정'));
+  assert.ok(again.some(entry => entry.name.endsWith('/같음.txt') && entry.data.toString() === '같음.txt'));
+});
+
+test('쪽지와 수업 자료 선택 네 조합을 독립적으로 복원한다', async t => {
+  const { root, place, makeStore } = await setup(t);
+  const original = await makeStore(place('first'));
+  const id = 'homeroom|2026-11-27|1';
+  const secondId = 'homeroom|2026-11-27|2';
+  const lessonPath = path.join(root, '활동지.txt');
+  await fs.writeFile(lessonPath, '작성한 수업 자료');
+  await original.setLessonRecord(id, { memo: '3쪽까지' });
+  await original.addLessonFiles(id, [lessonPath]);
+  await original.addLessonFiles(secondId, [lessonPath]);
+  const folder = path.join(original.inboxDir, 'files', noteId);
+  await fs.mkdir(folder, { recursive: true });
+  const notePath = path.join(folder, '가정통신문.txt');
+  await fs.writeFile(notePath, '쪽지 첨부');
+  await writeNote(original.inboxDir, noteId, { saved: [{ name: '가정통신문.txt', path: notePath }] });
+  await original.refresh();
+  assert.deepEqual(await original.backupFileSizes(), {
+    noteBytes: Buffer.byteLength('쪽지 첨부'), lessonBytes: Buffer.byteLength('작성한 수업 자료')
+  });
+  const backups = [];
+  for (const noteFiles of [false, true]) {
+    for (const lessonFiles of [false, true]) {
+      const { buffer } = await original.createBackup({ noteFiles, lessonFiles });
+      const names = readZip(buffer).map(e => e.name);
+      assert.equal(names.includes('inbox/files/' + noteId + '/가정통신문.txt'), noteFiles);
+      assert.equal(names.filter(name => name.startsWith('lesson-files/')).length, Number(lessonFiles));
+      backups.push({ noteFiles, lessonFiles, buffer });
+    }
+  }
+  await fs.unlink(lessonPath);
+  await fs.unlink(notePath);
+  for (const [i, { noteFiles, lessonFiles, buffer }] of backups.entries()) {
+    const where = place('new-' + i);
+    const other = await makeStore(where);
+    await other.restoreBackup(buffer);
+    const reopened = await makeStore(where);
+    await reopened.refresh();
+    assert.equal(reopened.lessonRecord(id).memo, '3쪽까지');
+    const link = reopened.lessonRecord(id).files[0];
+    const opened = await reopened.resolveLessonFile(id, 0, link.path, link.track);
+    if (lessonFiles) {
+      assert.equal(await fs.readFile(opened.path, 'utf8'), '작성한 수업 자료');
+      assert.ok(opened.path.startsWith(where.dataDir + path.sep));
+      assert.equal(reopened.lessonRecord(secondId).files[0].path, opened.path);
+      const again = readZip((await reopened.createBackup()).buffer);
+      assert.equal(again.filter(e => e.name.startsWith('lesson-files/')).length, 1);
+    } else assert.equal(opened, null);
+    const task = reopened.snapshot().tasks.find(task => task.noteId === noteId);
+    if (noteFiles) assert.equal(await fs.readFile((await reopened.attachment(task.id, 0)).path, 'utf8'), '쪽지 첨부');
+    else await assert.rejects(reopened.attachment(task.id, 0));
+  }
 });
 
 test('정리 기준: 고치지 않았으면 새 판으로 바로 갈고, 고쳤으면 묻고, 고른 대로 한다', async (t) => {

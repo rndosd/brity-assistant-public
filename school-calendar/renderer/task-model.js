@@ -12,6 +12,7 @@ const taskModel = (() => {
 
 
   const TIME_MAX = 12;
+  const TIME_QUOTE_MAX = 120;
 
   function cleanTime(value) {
     return (typeof value === 'string' ? value : '').replace(/[\u0000-\u001f]+/g, ' ').trim().slice(0, TIME_MAX).trim();
@@ -62,9 +63,19 @@ const taskModel = (() => {
       else if (entry.kind === '그날' && item.done === true) entry.done = true;
       // 받은 날에 놓은 기한 없는 할 일(코드가 채움, store.withReceivedDay)은 표시를 지킨다.
       if (entry.kind === '그날' && item.received === true) entry.received = true;
-      // 시간·교시는 선생님 입력(strict)에서만 받는다. AI 답에 있어도 버린다.
-      const time = strict ? cleanTime(item.time) : '';
+
+
+
+      const cleanQuote = value => typeof value === 'string' ? value.replace(/[\u0000-\u001f]+/g, ' ').trim().slice(0, TIME_QUOTE_MAX) : '';
+      const time = strict || item.timeSource === 'ai' ? cleanTime(item.time) : '';
       if (time) entry.time = time;
+      if (time && item.timeSource === 'ai') {
+        entry.timeSource = 'ai';
+        const quote = cleanQuote(item.timeQuote);
+        if (quote) entry.timeQuote = quote;
+      }
+      const suggested = !time && item.timeSuggest && typeof item.timeSuggest === 'object' ? cleanTime(item.timeSuggest.time) : '';
+      if (suggested) entry.timeSuggest = { time: suggested, quote: cleanQuote(item.timeSuggest.quote) };
       // 같은 날의 마감도 업무 이름이나 시각이 다르면 각각 저장한다.
       if (result.some(other => other.date === entry.date && other.kind === entry.kind &&
         (entry.kind !== '까지' || (other.label === entry.label && other.time === entry.time)))) continue;

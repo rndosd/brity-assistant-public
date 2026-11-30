@@ -5,9 +5,14 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const zlib = require('node:zlib');
+const { createReadStream } = require('node:fs');
+const { pipeline } = require('node:stream/promises');
 
 const MANIFEST = 'backup.json';
 const KIND = 'school-calendar-backup';
+const MAX_ZIP_BYTES = 2 * 1024 ** 3;
+class BackupLimitError extends Error {}
+const ZIP_TOO_LARGE = '압축한 ZIP이 2GB(2,147,483,648바이트)를 넘어 저장하지 않았습니다. 쪽지 첨부 또는 수업 자료 선택을 줄여 다시 만들어 주세요.';
 const MAX_ENTRIES = 50_000;
 const MAX_TOTAL = 4 * 1024 ** 3;
 
@@ -18,54 +23,99 @@ function dosTime(date) {
 }
 
 // entries: [{ name: 'data/tasks.json', data: Buffer }]
-function writeZip(entries, now = new Date()) {
+function zipBuilder(now, limit) {
   const locals = [];
   const centrals = [];
   let offset = 0;
+  let directorySize = 22;
   const { time, day } = dosTime(now);
-  for (const { name, data } of entries) {
+  function remaining(name) {
+    return limit - offset - directorySize - 76 - 2 * Buffer.byteLength(name);
+  }
+  function add(name, plainSize, packedSize, method, crc, chunks) {
+    if (packedSize > remaining(name)) throw new BackupLimitError(ZIP_TOO_LARGE);
     const nameBytes = Buffer.from(name, 'utf8');
-    const packed = zlib.deflateRawSync(data);
-    const stored = packed.length >= data.length;
-    const body = stored ? data : packed;
-    const crc = zlib.crc32(data);
     const local = Buffer.alloc(30);
     local.writeUInt32LE(0x04034b50, 0);
     local.writeUInt16LE(20, 4);
     local.writeUInt16LE(0x0800, 6); // 이름은 UTF-8
-    local.writeUInt16LE(stored ? 0 : 8, 8);
+    local.writeUInt16LE(method, 8);
     local.writeUInt16LE(time, 10);
     local.writeUInt16LE(day, 12);
     local.writeUInt32LE(crc, 14);
-    local.writeUInt32LE(body.length, 18);
-    local.writeUInt32LE(data.length, 22);
+    local.writeUInt32LE(packedSize, 18);
+    local.writeUInt32LE(plainSize, 22);
     local.writeUInt16LE(nameBytes.length, 26);
-    locals.push(local, nameBytes, body);
+    locals.push(local, nameBytes);
+    for (const chunk of chunks) locals.push(chunk);
     const central = Buffer.alloc(46);
     central.writeUInt32LE(0x02014b50, 0);
     central.writeUInt16LE(20, 4);
     central.writeUInt16LE(20, 6);
     central.writeUInt16LE(0x0800, 8);
-    central.writeUInt16LE(stored ? 0 : 8, 10);
+    central.writeUInt16LE(method, 10);
     central.writeUInt16LE(time, 12);
     central.writeUInt16LE(day, 14);
     central.writeUInt32LE(crc, 16);
-    central.writeUInt32LE(body.length, 20);
-    central.writeUInt32LE(data.length, 24);
+    central.writeUInt32LE(packedSize, 20);
+    central.writeUInt32LE(plainSize, 24);
     central.writeUInt16LE(nameBytes.length, 28);
     central.writeUInt32LE(offset, 42);
     centrals.push(central, nameBytes);
-    offset += local.length + nameBytes.length + body.length;
-    if (offset > 0xffffffff) throw new Error('Backup is too large');
+    offset += local.length + nameBytes.length + packedSize;
+    directorySize += central.length + nameBytes.length;
   }
-  const directory = Buffer.concat(centrals);
-  const end = Buffer.alloc(22);
-  end.writeUInt32LE(0x06054b50, 0);
-  end.writeUInt16LE(entries.length, 8);
-  end.writeUInt16LE(entries.length, 10);
-  end.writeUInt32LE(directory.length, 12);
-  end.writeUInt32LE(offset, 16);
-  return Buffer.concat([...locals, directory, end]);
+  function finish() {
+    const directory = Buffer.concat(centrals);
+    const end = Buffer.alloc(22);
+    end.writeUInt32LE(0x06054b50, 0);
+    end.writeUInt16LE(centrals.length / 2, 8);
+    end.writeUInt16LE(centrals.length / 2, 10);
+    end.writeUInt32LE(directory.length, 12);
+    end.writeUInt32LE(offset, 16);
+    return Buffer.concat([...locals, directory, end]);
+  }
+  return { remaining, add, finish };
+}
+
+function writeZip(entries, now = new Date()) {
+  const zip = zipBuilder(now, MAX_ZIP_BYTES);
+  for (const { name, data } of entries) {
+    const packed = zlib.deflateRawSync(data);
+    const stored = packed.length >= data.length;
+    const body = stored ? data : packed;
+    zip.add(name, data.length, body.length, stored ? 0 : 8, zlib.crc32(data), [body]);
+  }
+  return zip.finish();
+}
+
+// 큰 첨부는 조각 단위로 압축한다. 한도에는 파일 이름, 헤더, 마지막 디렉터리도 포함한다.
+async function writeBackupZip(entries, limit = MAX_ZIP_BYTES) {
+  const zip = zipBuilder(new Date(), limit);
+  let total = 0;
+  if (entries.length > MAX_ENTRIES) throw new BackupLimitError('복원 가능한 파일 개수를 넘었습니다.');
+  for (const entry of entries) {
+    const chunks = [];
+    let size = 0, packed = 0, crc = 0;
+    const room = zip.remaining(entry.name);
+    await pipeline(entry.path ? createReadStream(entry.path) : [entry.data], async function* checksum(input) {
+      for await (const chunk of input) {
+        total += chunk.length;
+        size += chunk.length;
+        if (total > MAX_TOTAL || size >= 2 ** 32) throw new BackupLimitError('압축 전 자료가 복원 한도를 넘었습니다. 파일 선택을 줄여 주세요.');
+        crc = zlib.crc32(chunk, crc);
+        yield chunk;
+      }
+    }, zlib.createDeflateRaw(), async output => {
+      for await (const chunk of output) {
+        packed += chunk.length;
+        if (packed > room) throw new BackupLimitError(ZIP_TOO_LARGE);
+        chunks.push(chunk);
+      }
+    });
+    zip.add(entry.name, size, packed, 8, crc, chunks);
+  }
+  return zip.finish();
 }
 
 function safeEntryName(name) {
@@ -113,7 +163,7 @@ function readZip(buffer) {
 }
 
 // 폴더 안 파일을 prefix/상대경로 이름으로 모은다. skip(이름)이 참이면 뺀다.
-async function collectFolder(root, prefix, skip = () => false) {
+async function collectFolder(root, prefix, skip = () => false, filesByPath = false) {
   const entries = [];
   async function walk(folder, relative) {
     let items;
@@ -128,11 +178,11 @@ async function collectFolder(root, prefix, skip = () => false) {
       if (skip(rel, item)) continue;
       const full = path.join(folder, item.name);
       if (item.isDirectory()) await walk(full, rel);
-      else if (item.isFile()) entries.push({ name: `${prefix}/${rel}`, data: await fs.readFile(full) });
+      else if (item.isFile()) entries.push({ name: `${prefix}/${rel}`, ...(filesByPath ? { path: full, size: (await fs.stat(full)).size } : { data: await fs.readFile(full) }) });
     }
   }
   await walk(root, '');
   return entries;
 }
 
-module.exports = { writeZip, readZip, collectFolder, safeEntryName, MANIFEST, KIND };
+module.exports = { BackupLimitError, MAX_ZIP_BYTES, writeBackupZip, writeZip, readZip, collectFolder, safeEntryName, MANIFEST, KIND };
