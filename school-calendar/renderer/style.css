@@ -78,8 +78,7 @@ button:disabled { cursor: default; opacity: .5; }
 .ai-inbox-button svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .ai-inbox-button .badge { font-variant-numeric: tabular-nums; }
 /* 의견 보내기(2026-11-15): 단추 바로 아래 작은 칸. 창을 덮지 않고, 바깥을 누르거나 Esc로 닫으면 쓴 글은 남는다. */
-.feedback { position: relative; }
-.feedback-pop { position: absolute; top: calc(100% + 6px); right: 0; z-index: 40; width: 320px; word-break: keep-all; overflow-wrap: anywhere; display: grid; gap: 8px; padding: 12px; border: 1px solid var(--ink); background: var(--sheet); color: var(--ink); box-shadow: 0 6px 18px #1f1d1a26; }
+.feedback-pop { position: absolute; right: 12px; top: calc(100% + 4px); z-index: 60; width: min(320px, calc(100% - 24px)); word-break: keep-all; overflow-wrap: anywhere; display: grid; gap: 8px; padding: 12px; border: 1px solid var(--ink); background: var(--sheet); color: var(--ink); box-shadow: 0 6px 18px #1f1d1a26; }
 .feedback-pop textarea { width: 100%; min-height: 96px; resize: vertical; font: inherit; font-size: 13px; line-height: 1.5; padding: 8px; border: 1px solid var(--rule); background: var(--sheet); color: var(--ink); }
 .feedback-pop textarea:focus { outline: 2px solid var(--ink); outline-offset: -1px; }
 .feedback-pop .small-note { line-height: 1.5; }
@@ -133,10 +132,35 @@ button:disabled { cursor: default; opacity: .5; }
 .agenda-side .agenda-row { flex-wrap:wrap; gap:3px; }
 .agenda-side .agenda-caption { order:2; flex-basis:100%; }
 .agenda-empty { color:var(--ink-2); padding:10px 0; }
+/* 날짜순(2026-11-30): 주 → 한 줄 날짜 머리글 → 시각 열 */
+.agenda-now > .agenda-overdue { margin-bottom:26px; }
+.agenda-week + .agenda-week { margin-top:26px; }
+.agenda-week > h3 { margin:0; padding:0 0 7px; border-bottom:2px solid var(--rule-strong); color:var(--ink); font-size:17px; }
+.agenda-week > h3 small { margin-inline-start:10px; color:var(--ink-2); font-size:13px; font-weight:400; }
+.agenda-day { border-bottom:1px solid var(--rule); }
+.agenda-date { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:12px 4px 3px; line-height:1.3; }
+.agenda-date strong { color:var(--ink); font-size:15px; font-weight:700; font-variant-numeric:tabular-nums; }
+.agenda-date em { padding:1px 7px; border-radius:999px; background:var(--selected); color:var(--ink); font-size:11px; font-style:normal; font-weight:650; white-space:nowrap; }
+.agenda-day.today .agenda-date em { background:var(--ink); color:var(--sheet); }
+.agenda-day.empty .agenda-date { padding:8px 4px; }
+.agenda-day.empty .agenda-date strong { color:var(--ink-2); font-size:13px; font-weight:500; }
+.agenda-day-items { min-width:0; }
+.agenda-day-items .agenda-item:last-child { border-bottom:0; }
+.agenda-free { color:var(--ink-2); font-size:13px; }
+/* 표처럼 고정한 칸: [시각 76][제목][종류 92] + [단추 56] — 모든 줄이 같은 선에 선다 */
+.agenda-grid { display:grid; grid-template-columns:minmax(0,1fr) 56px; gap:8px; }
+.agenda-grid .agenda-row { display:grid; grid-template-columns:76px minmax(0,1fr) 92px; gap:12px; align-items:baseline; padding:10px 4px; }
+.agenda-grid .agenda-process { margin:0; justify-self:end; }
+.agenda-row .agenda-time { color:var(--ink); font-size:14px; font-weight:650; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.agenda-row .agenda-time.none { color:var(--ink-2); font-size:13px; font-weight:400; }
+.agenda-kind { color:var(--ink-2); font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.agenda-overdue .agenda-time { color:var(--overdue); }
 @container (max-width:700px) {
   .agenda-content { display:flex; flex-direction:column; gap:16px; }
   .agenda-content > div { width:100%; }
   .agenda-side:empty,.agenda-later:empty { display:none; }
+  .agenda-grid .agenda-row { grid-template-columns:62px minmax(0,1fr); row-gap:2px; column-gap:10px; }
+  .agenda-grid .agenda-kind { grid-column:2; white-space:normal; }
 }
 #add-memo { justify-self:start; }
 @container calendar-day (max-width:100px) {
@@ -175,7 +199,7 @@ button:disabled { cursor: default; opacity: .5; }
 
 /* 왼쪽: 해야 할 것 */
 .todo { padding: 16px 12px 20px; overflow: auto; min-width: 0; container-type: inline-size; }
-.today-line { font-size: 12px; color: var(--ink-2); margin-bottom: 6px; }
+.today-line { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px; font-size: 12px; color: var(--ink-2); margin-bottom: 6px; }
 /* 업무·쪽지 검색: 글자를 넣으면 탭과 탭 목록 대신 결과만 보인다. */
 /* 탭(먹색 네모)과 다른 물건으로 보이게 둥근 칸·옅은 바탕·돋보기. */
 .list-search { position: relative; margin-bottom: 8px; }
@@ -359,28 +383,24 @@ button:disabled { cursor: default; opacity: .5; }
 .detail-heading { position: sticky; top: -16px; margin-top: -16px; padding: 16px 0 6px; z-index: 2; display: flex; justify-content: space-between; align-items: center; gap: 8px; background: var(--sheet); }
 .detail-heading:has(.detail-controls:not([hidden])) h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .detail-controls { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; }
+#detail-edit { margin-inline-start: auto; min-height: 32px; white-space: nowrap; }
+#detail-edit[aria-expanded="true"] { background: var(--selected); }
 .detail-controls select { font: inherit; font-size: 14px; font-weight: 650; color: var(--ink); background: var(--sheet); border: 1px solid var(--rule); padding: 4px 5px; min-height: 32px; }
-.detail-more { margin-left: auto; position: relative; }
-.detail-more summary { display: grid; place-items: center; width: 32px; height: 32px; font-size: 22px; line-height: 1; cursor: pointer; list-style: none; }
-.detail-menu { position: absolute; top: 100%; right: 0; width: max-content; min-width: 132px; display: grid; padding: 4px; background: var(--sheet); border: 1px solid var(--ink-3); z-index: 3; }
-.detail-menu button { display: flex; align-items: center; justify-content: flex-start; gap: 7px; width: 100%; min-height: 34px; padding: 4px 10px; border: 0; background: var(--sheet); color: var(--ink); text-align: start; font: inherit; font-size: 13px; }
-.detail-menu button:hover, .detail-more summary:hover { background: var(--selected); }
-.detail-menu button:disabled { color: var(--ink-3); }
 .detail-badges:not(:has(.badge:not([hidden]))), .dates-field:not(:has(.date-rows > li)):has(.add-date[hidden]) { display: none; }
 .detail-date-actions { display: grid; gap: 5px; padding-inline-start: 19px; }
 .detail-date-heading { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 700; margin-bottom: 4px; }
 .detail-date-group + .detail-date-group { margin-top: 4px; }
 #task-title-view { display: flex; align-items: baseline; gap: 7px; }
-.date-view.task-status-row { align-items: center; }
-.task-status-row:not(:has(.detail-action:not([hidden]),.priority-picker:not([hidden]))) { display: none; }
+.date-view.task-status-row { align-items: center; flex-wrap: wrap; gap: 4px; }
+.task-status-row:not(:has(.detail-action:not([hidden]), .priority-picker:not([hidden]), .task-mark:not([hidden]))) { display: none; }
 :root { --overdue:#805500; --star-blue:#2465ae; --star-red:#b93342; }
 :root[data-skin="evening"] { --overdue:#e8bd76; --star-blue:#93c8ff; --star-red:#ff9caa; }
 .priority-picker { display:inline-flex; align-items:center; gap:4px; flex:none; --priority-selected-ink:#fff; }
 :root[data-skin="evening"] .priority-picker { --priority-selected-ink:#132331; }
-.priority-picker button { color:var(--ink-2); background:transparent; border:0; border-radius:4px; padding:4px 9px; width:auto; min-height:28px; cursor:pointer; font:inherit; font-size:13px; font-weight:500; line-height:1.4; white-space:nowrap; }
-.priority-picker button:hover:not(:disabled) { background:var(--hover); }
-.priority-picker button:focus-visible { outline:2px solid var(--ink); outline-offset:-2px; }
-.priority-picker button:disabled { opacity:.55; cursor:default; }
+:is(.priority-picker button, .task-status-row .task-mark) { color:var(--ink-2); background:transparent; border:0; border-radius:4px; padding:4px 9px; width:auto; min-height:28px; cursor:pointer; font:inherit; font-size:13px; font-weight:500; line-height:1.4; white-space:nowrap; }
+:is(.priority-picker button, .task-status-row .task-mark):hover:not(:disabled) { background:var(--hover); }
+:is(.priority-picker button, .task-status-row .task-mark):focus-visible { outline:2px solid var(--ink); outline-offset:-2px; }
+:is(.priority-picker button, .task-status-row .task-mark):disabled { opacity:.55; cursor:default; }
 .item[data-priority="1"]:not(.done):not(.past) .item-title,
 .span-piece[data-priority="1"]:not(.past) .span-label { color:var(--star-blue); }
 .item[data-priority="2"]:not(.done):not(.past) .item-title,
@@ -419,8 +439,10 @@ button:disabled { cursor: default; opacity: .5; }
 .task-marks { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
 .task-marks:not(:has(button:not([hidden]))) { display: none; }
 .detail-toolbar .task-marks .task-mark { min-height: 30px; gap: 4px; padding-inline: 6px; }
+.task-status-row .task-mark { display: inline-flex; align-items: center; gap: 5px; }
 .task-mark .box { width: 11px; height: 11px; }
 .task-mark[aria-pressed="true"], .task-mark.marked { border-color: var(--ink); background: var(--selected); font-weight: 700; }
+.task-status-row .task-mark[aria-pressed="true"] { color: var(--ink); }
 .task-mark[aria-pressed="true"] .box::after, .task-mark.marked .box::after {
   content: ""; width: 6px; height: 4px; border-left: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: translateY(-1px) rotate(-45deg);
 }
@@ -431,6 +453,9 @@ button:disabled { cursor: default; opacity: .5; }
 .seg .box { width: 11px; height: 11px; }
 .seg .disc { width: 8px; height: 8px; }
 .title-field { display: grid; gap: 4px; min-width: 0; }
+.edit-title-label { color: var(--ink-2); font-size: 12px; }
+.editing-details .task-status-row, .editing-details .when { display: none; }
+.detail-edit-actions { display: flex; justify-content: flex-end; gap: 6px; }
 .task-title-view { font-size: 16px; font-weight: 700; line-height: 1.45; overflow-wrap: anywhere; }
 .title-field input { width: 100%; min-height: 36px; border: 1px solid var(--ink-3); border-radius: 0; background: var(--sheet); padding: 5px 8px; font-size: 15px; }
 .when { color: var(--ink-2); font-size: 13.5px; }
@@ -438,13 +463,34 @@ button:disabled { cursor: default; opacity: .5; }
 .audience { white-space: nowrap; }
 .dates-field { border: 0; margin: 0; padding: 0; display: grid; gap: 6px; min-width: 0; }
 .detail-field-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0 8px; font-size: 13px; font-weight: 700; }
+#dates-field { container-type: inline-size; }
 .date-rows { display: grid; gap: 6px; }
 .date-rows:empty { display: none; }
-.date-row { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 10px 10px; padding: 12px; border: 1px solid var(--rule); }
+/* 편집의 날짜 한 항목(11/30 단순하게): 날짜·구분(·끝 날짜) 한 줄 → 시간 한 줄 → 이름·지우기 작은 줄. 상자 테두리 없이 줄로 나눈다. */
+.date-row { display: grid; gap: 10px; padding: 4px 0 10px; border-bottom: 1px solid var(--rule); }
+.date-edit-when { display: flex; flex-wrap: wrap; align-items: end; gap: 6px; }
+.date-edit-when > :is(input, select) { min-height: 34px; border: 1px solid var(--rule); border-radius: 0; background: var(--sheet); color: var(--ink); padding: 3px 7px; font-size: 14px; }
+.date-edit-when > input { flex: 1 1 130px; min-width: 0; }
+.date-edit-when > select { flex: 0 0 84px; }
+.date-edit-when > .date-field { flex: 1 1 130px; }
 .date-field { display: grid; gap: 4px; min-width: 0; color: var(--ink-2); font-size: 12px; }
+/* 시간·교시: 칸 아래에 자주 쓰는 교시 단추를 펼쳐 둔다(드롭다운 없음, 11/30) */
+.time-presets { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.time-presets-label { color: var(--ink-2); font-size: 12px; margin-inline-end: 2px; }
+.time-chip.period { min-width: 30px; padding: 2px 0; font-variant-numeric: tabular-nums; }
+.time-presets .time-free { width: 74px; min-height: 30px; margin-inline-start: 4px; border: 1px solid var(--rule); background: var(--sheet); color: var(--ink); padding: 2px 7px; font-size: 13px; }
+.time-chip { min-height: 30px; padding: 2px 9px; border: 1px solid var(--rule); border-radius: 4px; background: var(--sheet); color: var(--ink); font: inherit; font-size: 13px; cursor: pointer; }
+.time-chip:hover:not(:disabled) { background: var(--hover); }
+.time-chip[aria-pressed="true"] { border-color: var(--ink); background: var(--ink); color: var(--sheet); font-weight: 650; }
+.time-chip:disabled { opacity: .55; cursor: default; }
+/* 상시는 중요도 단추 옆에 같은 모양으로(11/30 사용자) */
+.priority-picker #pin { display: inline-flex; }
+.priority-picker #pin[aria-pressed="true"] { background: var(--ink); color: var(--sheet); font-weight: 650; }
 .date-field input, .date-field select { width: 100%; min-width: 0; min-height: 34px; border: 1px solid var(--rule); border-radius: 0; background: var(--sheet); color: var(--ink); padding: 3px 7px; font-size: 14px; }
-/* 시간·교시 | 달력에 표시할 이름 | 지우기: 달력에 보이는 순서 그대로 */
-.date-name-row { grid-column: 1 / -1; display: grid; grid-template-columns: 6.5em minmax(0, 1fr) auto; gap: 6px; align-items: end; }
+/* 날짜와 시각 아래에 달력에 표시할 이름과 지우기를 둔다. */
+.date-name-row { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: end; }
+.date-name-row > .date-field { flex: 1 1 100%; }
+.date-name-row > .text-button { min-height: 0 !important; padding: 0; color: var(--ink-2); }
 .date-field input::placeholder { color: var(--ink-3); }
 .date-name-row .button { min-height: 34px; }
 .check-field.small { font-size: 13px; font-weight: 400; gap: 4px; }
@@ -731,8 +777,6 @@ dialog h2 { font-size: 16px; padding-bottom: 6px; border-bottom: 2px solid var(-
 .tiny .header-actions .button { padding-inline: 8px; }
 .tiny .connection { flex-basis: 100%; flex-wrap: wrap; gap: 5px 8px; }
 .tiny .connection .small-note { display: none; }
-.tiny .feedback { position: static; }
-.tiny .feedback-pop { inset-inline: 12px; width: auto; }
 .tiny .workspace { grid-template-columns: minmax(0, 1fr); }
 .tiny .workspace .pane-divider, .tiny .workspace:has(.detail-panel.open) #detail-divider { display: none; }
 .tiny .todo, .tiny .calendar { overflow: visible; }
@@ -760,7 +804,6 @@ dialog h2 { font-size: 16px; padding-bottom: 6px; border-bottom: 2px solid var(-
   border-bottom: 1px solid var(--rule);
 }
 .tiny .detail-controls { flex: 1 0 auto; gap: 6px; }
-.tiny .detail-menu { max-width: calc(100vw / var(--zoom, 1) - 2 * var(--detail-inset)); }
 .tiny .note-reading .detail-section-heading { flex-wrap: wrap; gap: 4px 8px; }
 .tiny #reply-fields { padding: 8px; }
 
@@ -984,12 +1027,11 @@ dialog h2 { font-size: 16px; padding-bottom: 6px; border-bottom: 2px solid var(-
 .span-piece .item-time { margin-right: 4px; color: var(--ink); }
 /* 날짜 추가는 날짜 칸 아래 왼쪽. "고치기/취소"는 제목 줄 오른쪽 끝에 그대로 있다. */
 .dates-field .add-date { justify-self: start; }
-#edit-dates.text-button { min-width: 3.5em; text-align: right; justify-content: flex-end; }
 /* 내용이 길어져 스크롤바가 생겨도 오른쪽 버튼들이 옆으로 밀리지 않게 자리를 미리 둔다. */
 .detail-panel { scrollbar-gutter: stable; }
 #chat-collection-status { white-space: pre-line; }
-/* 업무 추가의 기본 날짜·시각·종류는 한 줄로 읽고 기간 끝 날짜만 다음 줄에 둔다. */
-.create-date-row { display: grid; grid-template-columns: minmax(134px, 1.4fr) minmax(84px, 1fr) minmax(96px, 1fr); gap: 8px; }
+/* 업무 추가의 날짜·종류는 한 줄, 기간 끝 날짜는 다음 줄, 시간은 그 아래 편집과 같은 고르기(11/30). */
+.create-date-row { display: grid; grid-template-columns: minmax(134px, 1.5fr) minmax(84px, 1fr) minmax(84px, 1fr) minmax(104px, 1.1fr); gap: 8px; }
 .create-date-row #create-end-field { grid-column: 1 / -1; }
 .create-repeat-settings { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 16px; }
 .create-repeat-settings #create-repeat-field { min-width: 100px; }
@@ -1070,7 +1112,9 @@ dialog h2 { font-size: 16px; padding-bottom: 6px; border-bottom: 2px solid var(-
 .repeat-line summary { width: fit-content; cursor: pointer; padding-block: 3px; }
 .repeat-line[open] > p { margin: 4px 0 2px; }
 .repeat-actions { display: flex; flex-wrap: wrap; gap: 4px 10px; }
-.repeat-edit { margin-top: 8px; max-width: 160px; }
+.repeat-edit { margin-top: 4px; display: flex !important; align-items: center; gap: 8px; max-width: none; font-size: 13px; color: var(--ink-2); }
+.repeat-edit[hidden] { display: none !important; }
+.repeat-edit select { width: auto; min-height: 30px; font-size: 13px; }
 
 /* 구글 캘린더에 보이기(2026-11-20) */
 #settings-dialog { container-type: inline-size; }
@@ -1418,3 +1462,65 @@ dialog h2 { font-size: 16px; padding-bottom: 6px; border-bottom: 2px solid var(-
 .term-row input { width: min(11.5em, 100%); box-sizing: border-box; padding: 4px 8px; border: 1px solid var(--rule); border-radius: 4px; background: var(--paper); color: var(--ink); font: inherit; }
 #term-status:empty { display: none; }
 .form-grid .field .subject-chips input { width: 15px; height: 15px; min-height: 0; padding: 0; margin: 0; }
+/* 편집 시간 줄(11/30): 교시 1~8·점심 단추 + 시각 고르기. 날짜가 여럿이면 줄 끝 ×로 그 날짜를 뺀다. */
+.time-field { display: grid; gap: 6px; }
+.time-clock-field { display: flex; align-items: center; gap: 6px; }
+.time-clock { min-height: 30px; border: 1px solid var(--rule); border-radius: 0; background: var(--sheet); color: var(--ink); padding: 2px 6px; font-size: 13px; }
+.time-other { color: var(--ink-2); font-size: 12px; }
+.time-presets-label { min-width: 24px; }
+.date-remove { flex: none; width: 30px; min-height: 34px; border: 1px solid var(--rule); background: var(--sheet); color: var(--ink-2); font: inherit; font-size: 16px; line-height: 1; cursor: pointer; }
+.date-remove:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
+.time-field .time-clock { width: auto; min-width: 0; }
+.time-clock-field .time-chip:first-child { margin-inline-start: 28px; }
+.time-clock-label { margin-inline-start: 8px; }
+/* 눈이 편한 편집(11/30 시안): 이름 왼쪽 한 열(64px) · 값 · ›. 평소에는 요약 한 줄, 누른 줄만 아래로 펼친다. 테두리 대신 줄 구분선, 높이 36px 하나. */
+.editing-details .title-field { display: grid; grid-template-columns: 64px minmax(0, 1fr); align-items: center; padding-bottom: 8px; border-bottom: 1px solid var(--rule); }
+.editing-details .title-field .edit-title-label { color: var(--ink-2); font-size: 13px; font-weight: 400; margin: 0; }
+.editing-details .title-field input { min-height: 36px; border: 0; border-radius: 6px; background: var(--hover); font-size: 15px; font-weight: 650; }
+.date-rows { gap: 0; }
+.date-row { gap: 0; padding: 0; border: 0; }
+.date-row + .date-row { border-top: 1px dashed var(--rule); }
+.edit-line { border-bottom: 1px solid var(--rule); }
+.edit-line-head { display: grid; grid-template-columns: 64px minmax(0, 1fr) 16px; align-items: center; width: 100%; min-height: 40px; padding: 0; border: 0; background: transparent; color: var(--ink); font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
+.edit-line-head:hover:not(:disabled) .edit-line-value { text-decoration: underline; text-underline-offset: 3px; }
+.edit-line-head:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+.edit-line-name { color: var(--ink-2); font-size: 13px; }
+.edit-line-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-variant-numeric: tabular-nums; }
+.edit-line-value.empty { color: var(--ink-3); font-weight: 400; }
+.edit-line-chev::before { content: '›'; display: inline-block; color: var(--ink-3); font-size: 18px; line-height: 1; transition: transform .15s; }
+.edit-line.open .edit-line-chev::before { transform: rotate(90deg); }
+.edit-line-panel { padding: 2px 0 12px 64px; }
+.edit-line-panel.date-edit-when > :is(input, select) { min-height: 36px; border: 0; border-radius: 6px; background: var(--hover); }
+.edit-line-panel .edit-line-name-field { flex: 1 1 100%; }
+.edit-line-panel .edit-line-name-field input { min-height: 36px; border: 0; border-radius: 6px; background: var(--hover); }
+.date-remove-text { min-height: 0 !important; padding: 0 !important; color: var(--ink-2); }
+/* 시간 펼침: 교시는 한 묶음 막대, 그 아래 점심 · 시각 */
+.edit-line-panel.time-field { gap: 8px; }
+.time-presets > .time-presets-label { display: none; }
+.time-presets { gap: 0; width: fit-content; max-width: 100%; border-radius: 6px; background: var(--hover); padding: 2px; }
+.time-presets .time-chip, .time-clock-field .time-chip { min-height: 32px; border: 0; border-radius: 5px; background: transparent; }
+.time-presets .time-chip.period { min-width: 30px; }
+.time-clock-field .time-chip:first-child { margin-inline-start: 0; background: var(--hover); padding: 2px 12px; }
+.time-clock-field .time-clock { min-height: 32px; border: 0; border-radius: 6px; background: var(--hover); }
+.time-presets .time-chip[aria-pressed="true"], .time-clock-field .time-chip[aria-pressed="true"] { background: var(--ink); color: var(--sheet); }
+/* 반복도 같은 줄 모양 */
+.editing-details .repeat-edit { display: grid !important; grid-template-columns: 64px minmax(0, 1fr); align-items: center; min-height: 40px; margin: 0; border-bottom: 1px solid var(--rule); font-size: 13px; color: var(--ink-2); }
+.editing-details .repeat-edit[hidden] { display: none !important; }
+.editing-details .repeat-edit select { justify-self: start; min-height: 32px; border: 0; border-radius: 6px; background: transparent; color: var(--ink); font-size: 14px; font-weight: 600; padding-inline: 0; cursor: pointer; }
+.editing-details #add-date { justify-self: start; margin-top: 4px; }
+.edit-line-panel .time-presets { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); width: 100%; box-sizing: border-box; }
+.edit-line-panel .time-presets .time-chip.period { min-width: 0; padding: 2px 0; }
+
+
+/* AI 시각 추천(시안, 11/30): 시간 줄 아래 한 줄. 이름 열(64px)만큼 들여 쓰고, 근거 구절은 흐리게 한 줄로 자른다. */
+.time-suggest { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: calc(100% - 64px); box-sizing: border-box; overflow: hidden; margin: -2px 0 8px 64px; padding: 6px 8px 6px 10px; border-radius: 6px; background: var(--hover); font-size: 13px; }
+.time-suggest[hidden] { display: none; }
+.time-suggest-text { display: flex; align-items: baseline; gap: 6px; min-width: 0; width: 0; flex: 1 1 0; }
+.time-suggest-label { color: var(--ink-3); font-size: 12px; white-space: nowrap; }
+.time-suggest-text strong { white-space: nowrap; }
+.time-suggest-quote { min-width: 0; width: 0; flex: 1 1 0; overflow: hidden; color: var(--ink-2); white-space: nowrap; text-overflow: ellipsis; font-size: 12px; }
+.time-suggest-put { flex: none; }
+
+/* AI가 넣은 시간 표시(11/30 사용자 "간결하게 작게"): 시간 옆 작은 글자. 추천은 자세히 날짜 줄에 흐린 글로만. */
+.time-ai { display: inline-block; margin-inline-start: 4px; padding: 0 3px; border-radius: 3px; background: var(--hover); color: var(--ink-3); font-size: 10px; font-weight: 600; line-height: 14px; letter-spacing: .02em; vertical-align: 1px; }
+.time-suggest-hint { margin-inline-start: 8px; color: var(--ink-3); font-size: 12px; font-weight: 400; }

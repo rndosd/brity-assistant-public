@@ -1126,15 +1126,16 @@ function bindHandlers() {
     if (!folder || await shell.openPath(folder)) throw new CalendarError('저장 폴더를 열 수 없습니다.');
   });
   // 7단계: 백업 만들기·되돌리기, 정리 기준 새 판 고르기.
-  bind('backup-create', async () => {
+  bind('backup-sizes', () => store.backupFileSizes());
+  bind('backup-create', async options => {
+    const { buffer, manifest } = await store.createBackup(options);
     const { canceled, filePath } = await dialog.showSaveDialog(window, {
       title: '백업 저장', defaultPath: path.join(app.getPath('documents'), `${path.parse(launcherName).name.replaceAll(' ', '')}-backup-${new Date().toISOString().slice(0, 10)}.zip`),
       filters: [{ name: '백업 ZIP', extensions: ['zip'] }]
     });
     if (canceled || !filePath) return { saved: false };
-    const { buffer, manifest } = await store.createBackup();
     await fs.promises.writeFile(filePath, buffer);
-    return { saved: true, file: filePath, tasks: manifest.tasks, notes: manifest.notes };
+    return { saved: true, file: filePath, tasks: manifest.tasks, notes: manifest.notes, missingLessons: manifest.missingLessons };
   });
   bind('backup-restore', async () => {
     if (collectorRun || messengerNoteRun || draining) throw new CalendarError('쪽지를 가져오거나 정리하는 중입니다. 잠시 뒤 다시 눌러 주세요.');
@@ -1143,11 +1144,21 @@ function bindHandlers() {
     });
     if (canceled || !filePaths?.[0]) return { restored: false };
     const stat = await fs.promises.stat(filePaths[0]);
-    if (stat.size > 2 * 1024 ** 3) throw new CalendarError('백업 파일이 너무 큽니다.');
+    if (stat.size > require('./backup').MAX_ZIP_BYTES) throw new CalendarError('백업 파일이 너무 큽니다.');
     pausingCollector = true;
     try {
       await Promise.allSettled([collectorRun, chatRun]);
-      const result = await store.restoreBackup(await fs.promises.readFile(filePaths[0]));
+      const result = await store.restoreBackup(await fs.promises.readFile(filePaths[0]), async manifest => {
+        const detail = [
+          manifest.noteFiles === false && '쪽지 첨부파일을 제외한 백업입니다.',
+          manifest.lessonFiles === false && '수업 자료 파일을 제외한 백업입니다.',
+          manifest.missingLessons > 0 && '백업할 때 찾지 못한 수업 자료가 있습니다.'
+        ].filter(Boolean).join(' ');
+        const answer = await dialog.showMessageBox(window, { type: 'question', message: '이 ZIP으로 되돌릴까요?',
+          detail, buttons: ['되돌리기', '취소'], defaultId: 1, cancelId: 1 });
+        return answer.response === 0;
+      });
+      if (result.canceled) return { restored: false };
       await loadLastChatCollection();
       scheduleAutoRefresh();
       await refresh();

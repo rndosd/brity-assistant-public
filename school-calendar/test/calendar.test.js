@@ -1481,3 +1481,32 @@ test('저장된 쪽지를 분류할 때 수업 알림의 학생 이름을 가리
   assert.equal(result.task.title, '이로반 수업');
   assert.equal((await store.detail(task.id)).note.body, original.body);
 });
+
+test('AI가 읽은 시간은 근거 구절이 원문에 있을 때만 넣고, 확실하지 않으면 추천으로, 선생님이 고치면 표시를 지운다', async t => {
+  const { notes, makeStore } = await setup(t);
+  const store = await makeStore();
+  await writeNote(notes, note(noteId, { body: '목요일 4교시까지 인원을 회신해 주세요.\n금요일에는 반마다 2교시 또는 3교시에 사진을 찍습니다.' }));
+  await store.refresh();
+  const { id } = store.snapshot().tasks[0];
+  const day = (date, extra) => ({ date, kind: '까지', label: '일', end: null, appliesTo: null, shortLabel: null, shortScope: null, ...extra });
+  await store.refine(id, async () => ({
+    type: '할 일', title: '인원 회신', uncertain: false, evidence: [], dates: [
+      day('2031-04-10', { time: '4교시', timeQuote: '목요일 4교시까지', timeSure: true }),
+      day('2031-04-11', { kind: '그날', time: '2교시', timeQuote: '반마다 2교시 또는 3교시', timeSure: false }),
+      day('2031-04-12', { time: '15:30', timeQuote: '오후 3시 30분까지', timeSure: true }),
+      day('2031-04-13', { time: '1~2교시 사이 쉬는 시간 또는 1교시', timeQuote: '목요일 4교시까지', timeSure: true })
+    ]
+  }));
+  const [sure, unsure, invented] = (await makeStore()).snapshot().tasks[0].dates;
+  assert.deepEqual([sure.time, sure.timeSource, sure.timeQuote], ['4교시', 'ai', '목요일 4교시까지']);
+  assert.equal(unsure.time, undefined);
+  assert.deepEqual(unsure.timeSuggest, { time: '2교시', quote: '반마다 2교시 또는 3교시' });
+  // 근거 구절이 원문에 없으면 시간도 추천도 버린다. 정해진 꼴이 아닌 긴 말도 버린다(셋까지만 남으므로 넷째는 잘림).
+  assert.equal(invented.time, undefined);
+  assert.equal(invented.timeSuggest, undefined);
+  await store.update(id, { dates: [{ ...sure, time: '5교시', timeSource: undefined, timeQuote: undefined }, unsure, invented] });
+  const edited = await store.detail(id);
+  assert.equal(edited.task.dates[0].timeSource, undefined);
+  assert.equal(edited.task.dates[0].time, '5교시');
+  assert.deepEqual(edited.task.dates[1].timeSuggest, { time: '2교시', quote: '반마다 2교시 또는 3교시' });
+});

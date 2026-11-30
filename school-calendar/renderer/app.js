@@ -9,7 +9,7 @@ const WEEKDAYS = '일월화수목금토';
 // 한 주는 월요일에 시작해 일요일에 끝난다(2026-11-15 사용자). 달력 칸·기간 띠·목록의 이번 주가 같은 기준을 쓴다.
 const weekday = date => (date.getDay() + 6) % 7;
 const TYPE_ORDER = { span: 0, event: 0, task: 1, loose: 1, ref: 2 };
-const typeLabels = { '할 일': '할 일', '알아 둘 것': '확인할 것', '없음': '다른 메시지' };
+const typeLabels = { '할 일': '할 일', '알아 둘 것': '확인할 것', '없음': '기타' };
 const aiNames = { claude: 'Claude Code · Haiku', codex: 'Codex', openai: 'OpenAI API · Luna', anthropic: 'Claude API · Haiku', factchat: '서룡 팩트챗 API · Luna' };
 const state = {
   snapshot: { tasks: [], messages: [], inbox: { status: 'loading', pending: 0 } },
@@ -233,7 +233,7 @@ async function resolveCheck(task, type) {
   try {
     await api.update(task.id, { type, revision: task.revision });
     notice(type === task.type ? '확인했습니다.' : type === '할 일' ? '할 일로 옮겼습니다.'
-      : type === '없음' ? '다른 메시지로 옮겼습니다.' : '확인할 것으로 옮겼습니다.');
+      : type === '없음' ? '기타으로 옮겼습니다.' : '확인할 것으로 옮겼습니다.');
   } catch (error) {
     notice(error.message);
   }
@@ -516,6 +516,14 @@ function timeOrder(time) {
   return 50000;
 }
 
+// AI가 쪽지에서 읽어 넣은 시간 옆의 작은 표시(11/30 사용자 "간결하게 작게"). 마우스를 올리면 근거 구절.
+function aiTimeMark(entry) {
+  if (entry?.timeSource !== 'ai' || !entry.time) return null;
+  const mark = element('span', 'time-ai', 'AI');
+  mark.title = entry.timeQuote ? 'AI가 쪽지에서 읽은 시간: “' + entry.timeQuote + '”' : 'AI가 쪽지에서 읽은 시간';
+  return mark;
+}
+
 // 시간·교시 꼬리표: 선생님이 적은 그대로 제목 앞에 붙인다. 칸이 좁아도 줄지 않고 제목만 줄어든다.
 function timeTag(time) {
   return element('span', 'item-time', time);
@@ -532,7 +540,7 @@ function calendarLabel(task, entry) {
 
 function drawPriority(picker, level, disabled = false) {
   picker.dataset.level = String(level);
-  for (const control of picker.children) {
+  for (const control of picker.querySelectorAll('button[data-priority]')) {
     const value = Number(control.dataset.priority);
     control.textContent = value === 2 ? '매우 중요' : '중요';
     control.setAttribute('aria-pressed', String(value === level));
@@ -696,13 +704,19 @@ function agendaSection(heading, note) {
   return section;
 }
 
-function agendaRow(task, entry, index, caption) {
+// 날짜순(2026-11-30): tag가 있으면 caption은 왼쪽 시각 열, tag는 오른쪽 종류 글자.
+function agendaRow(task, entry, index, caption, tag) {
   const item = element('div', 'agenda-item');
   const row = button('agenda-row');
   row.dataset.focusKey = 'agenda-' + task.id + '-' + index;
   row.setAttribute('aria-pressed', String(state.selected === task.id));
-  row.append(element('span', 'agenda-caption', caption),
-    element('span', 'agenda-action', entry?.label || task.title));
+  // 날짜순 줄은 표처럼 칸을 고정한다: 시각 | 제목 | 종류 | 단추 자리(11/30 사용자 "정돈된 느낌이 없네").
+  if (tag) item.classList.add('agenda-grid');
+  const lead = element('span', tag ? 'agenda-caption agenda-time' + (caption && caption !== "당일" ? "" : " none") : 'agenda-caption', tag ? caption || '종일' : caption);
+  const ai = tag && entry.time && caption?.startsWith(entry.time) && aiTimeMark(entry);
+  if (ai) lead.append(ai);
+  row.append(lead, element('span', 'agenda-action', entry?.label || task.title));
+  if (tag) row.append(element('span', 'agenda-kind', tag));
   const level = priorityLevel(task);
   markCalendarPriority(row, level);
   row.addEventListener('click', () => selectTask(task.id, row.dataset.focusKey));
@@ -729,7 +743,7 @@ function agendaRow(task, entry, index, caption) {
       }
     });
     item.append(process);
-  }
+  } else if (tag) item.append(element('span', 'agenda-process-slot'));
   return item;
 }
 
@@ -764,33 +778,67 @@ function renderAgenda(today) {
       continue;
     }
     if (entryLate(task,entry,today)) {
-      late.append(agendaRow(task,entry,index,'□ '+shortDate(entry.date)+'까지'));
+      late.append(agendaRow(task,entry,index,shortDate(entry.date),'□ 마감'));
       continue;
     }
-    if (!groups.has(day)) {
-      const when = (day.slice(0,4) === today.slice(0,4) ? '' : day.slice(0,4)+'년 ') + shortDate(day);
-      groups.set(day,agendaSection(day === today ? '오늘' : when,day === today ? when : ''));
-    }
-    const kind = task.type === '알아 둘 것' ? '확인할 것' : entry.kind === '까지' ? '□ 마감' : entry.kind === '기간' ? '기간' : '● 일정';
-    const caption = entry.kind === '기간' ? kind+' '+spanText(entry,today) : kind+(entry.time ? ' '+entry.time : '');
-    groups.get(day).append(agendaRow(task,entry,index,caption));
+    const kind = task.type === '알아 둘 것' ? '확인할 것' : entry.kind === '까지' ? '□ 마감' : entry.kind === '기간' ? '기간 '+spanText(entry,today) : '● 일정';
+    const time = entry.time ? entry.time + (entry.kind === '까지' && /\d$/.test(entry.time) ? '까지' : '') : entry.kind === '까지' && task.type !== '알아 둘 것' ? '당일' : '';
+    if (!groups.has(day)) groups.set(day, []);
+    groups.get(day).push(agendaRow(task,entry,index,time,kind));
   }
+  // 날짜순: "언제 몰려 있나"를 보는 화면. 주로 묶고, 날짜를 왼쪽 열에 크게, 그날 일은 시각순.
+  // 이번 주·다음 주 평일은 빈 날도 한 줄로 보여 몰린 날과 빈 날이 함께 보이게 한다.
+  const mondayOf = value => { const date = fromKey(value); return key(shift(date, -((date.getDay() + 6) % 7))); };
+  const thisWeek = mondayOf(today), nextWeek = key(shift(fromKey(thisWeek), 7));
+  for (let i = 0; i < 12; i++) {
+    const day = key(shift(fromKey(thisWeek), i)), weekday = fromKey(day).getDay();
+    if (day >= today && weekday >= 1 && weekday <= 5 && !groups.has(day)) groups.set(day, []);
+  }
+  const timeline = element('div','agenda-timeline');
+  let week = null, weekBox = null, weekCount = 0;
+  const closeWeek = () => { if (weekBox && weekCount) weekBox.firstChild.append(element('small', null, weekCount + '건')); };
+  for (const day of [...groups.keys()].sort()) {
+    const monday = mondayOf(day);
+    if (monday !== week) {
+      closeWeek();
+      week = monday; weekCount = 0;
+      const title = monday === thisWeek ? '이번 주' : monday === nextWeek ? '다음 주' : shortDate(monday).replace(/\(.\)$/, '') + ' 주';
+      weekBox = element('section','agenda-week');
+      weekBox.append(element('h3', null, title));
+      timeline.append(weekBox);
+    }
+    const items = groups.get(day), date = fromKey(day);
+    weekCount += items.length;
+    const block = element('div', 'agenda-day' + (items.length ? '' : ' empty') + (day === today ? ' today' : '') + (items.length >= 3 ? ' busy' : ''));
+    // 날짜는 한 줄 머리글(11/30 사용자: 월·일·요일이 위아래로 쌓이면 헷갈림).
+    const head = element('div','agenda-date');
+    head.append(element('strong', null, (date.getMonth() + 1) + '월 ' + date.getDate() + '일 ' + WEEKDAYS[date.getDay()] + '요일'));
+    if (day === today) head.append(element('em', null, '오늘'));
+    else if (items.length >= 3) head.append(element('em', null, items.length + '건'));
+    if (!items.length) head.append(element('span','agenda-free', day === today ? '남은 업무 없음' : '비어 있음'));
+    block.append(head);
+    if (items.length) { const list = element('div','agenda-day-items'); list.append(...items); block.append(list); }
+    weekBox.append(block);
+  }
+  closeWeek();
   const content = element('div','agenda-content');
   const now = element('div','agenda-now');
   if (late.childElementCount > 1) now.append(late);
-  if (groups.has(today)) now.append(groups.get(today));
-  if (!now.childElementCount) now.append(agendaSection('오늘'),element('p','agenda-empty','오늘 날짜로 남은 업무가 없습니다.'));
-  const later = element('div','agenda-later');
-  for (const [day,section] of groups) if (day !== today) later.append(section);
+  now.append(timeline);
   const side = element('div','agenda-side');
   if (loose.childElementCount > 1) side.append(loose);
   if (notices.childElementCount > 1) side.append(notices);
-  content.append(now,side,later);
+  content.append(now,side);
   $('agenda').replaceChildren(element('h2','agenda-heading','업무 목록'),content);
 }
 
 function setCalendarMode(agenda) {
-  if (agenda) $('calendar-view-settings').open = false;
+  if (agenda) {
+    $('calendar-view-settings').open = false;
+    $('batch-open').before($('add-today'));
+  } else {
+    $('work-list-actions').append($('add-today'));
+  }
   $('calendar-workspace').classList.toggle('agenda-mode',agenda);
   $('agenda').hidden = !agenda;
   $('mode-month').setAttribute('aria-pressed',String(!agenda));
@@ -1361,7 +1409,7 @@ function candidateRow(task, today, unread, existing) {
   // ×만으로는 결과가 안 보여 글자로 쓴다(2026-11-18 사용자 평가). 제외한 후보는 다른 메시지에서 다시 볼 수 있다.
   const drop = button('button text-button small candidate-drop', '후보 제외');
   drop.setAttribute('aria-label', `${task.title} 후보 제외`);
-  drop.title = '이 후보를 올리지 않습니다. 다른 메시지에서 다시 볼 수 있습니다.';
+  drop.title = '이 후보를 올리지 않습니다. 기타에서 다시 볼 수 있습니다.';
   drop.dataset.focusKey = `candidate-${task.id}-drop`;
   drop.addEventListener('click', () => void discardCandidates({ id: task.id }));
   bar.append(drop);
@@ -1387,7 +1435,7 @@ async function acceptCandidate(task, type) {
 async function discardCandidates(input) {
   try {
     await api.discardCandidates(input);
-    notice(input.batchId ? '남은 후보를 제외했습니다. 다른 메시지에서 다시 볼 수 있습니다.' : '후보를 제외했습니다. 다른 메시지에서 다시 볼 수 있습니다.');
+    notice(input.batchId ? '남은 후보를 제외했습니다. 기타에서 다시 볼 수 있습니다.' : '후보를 제외했습니다. 기타에서 다시 볼 수 있습니다.');
   } catch (error) {
     notice(error.message);
   }
@@ -1474,7 +1522,7 @@ function requestBatchFinish(id, list) {
   }
   if (!list.length) return void finishCandidateBatch(id, []);
   pendingBatchFinish = { id, candidates: list.map(task => task.id) };
-  $('finish-chat-copy').textContent = `남은 후보 ${list.length}개는 제외합니다. 다른 메시지에서 다시 볼 수 있습니다.`;
+  $('finish-chat-copy').textContent = `남은 후보 ${list.length}개는 제외합니다. 기타에서 다시 볼 수 있습니다.`;
   $('finish-chat-dialog').showModal();
   $('finish-chat-cancel').focus();
 }
@@ -1696,7 +1744,7 @@ function renderLists() {
   });
   $('hidden-list').replaceChildren(...(hidden.length || discarded.length
     ? [...discardedRows, ...hidden.map(hiddenMessageRow)]
-    : [element('li', 'empty-row', '다른 메시지가 없습니다.')]));
+    : [element('li', 'empty-row', '메시지가 없습니다.')]));
 
   // 달력에서 업무를 누르면 왼쪽을 그 업무가 있는 탭으로 바꾼다. 앞선 탭이 우선.
   const views = new Map();
@@ -1783,6 +1831,13 @@ function detailDateGroups(task, dates) {
       const group = element('li', 'detail-date-group');
       const rows = element('ul', 'detail-date-actions');
       const heading = element('p', 'detail-date-heading', when);
+      const ai = !loose && entry.kind !== '기간' && aiTimeMark(entry);
+      if (ai) heading.append(ai);
+      if (!loose && !entry.time && entry.timeSuggest?.time) {
+        const hint = element('span', 'time-suggest-hint', '추천 ' + entry.timeSuggest.time);
+        hint.title = '편집에서 넣을 수 있습니다' + (entry.timeSuggest.quote ? ': “' + entry.timeSuggest.quote + '”' : '');
+        heading.append(hint);
+      }
       const type = markType(task, entry);
       if (type !== 'ref') {
         const symbol = type === 'span' ? spanMark(task, index) : mark(type);
@@ -1816,7 +1871,7 @@ function repeatFollowers(task) {
 // 반복 주기와 남은 횟수를 먼저 보여 주고, 펼치면 종료일과 회차 관리가 나온다.
 function renderRepeat(task, dates) {
   const repeat = task?.repeat;
-  const editing = !!state.editingDates;
+  const editing = !!state.editingDetails;
   if (state.repeatFor !== task?.id) {
     $('repeat-line').open = false;
     state.repeatFor = task?.id;
@@ -1871,25 +1926,64 @@ $('repeat-stop').addEventListener('click', async () => {
   }
 });
 
+// 편집 요약 줄의 펼침 상태(날짜 항목마다). 다시 그려도 유지한다.
+const editOpen = new WeakMap();
+
+// 편집 창의 시간 고르기(11/30): 교시 1~8 한 막대와 시각(type=time). 점심은 뺌(11/30 사용자). 같은 단추를 다시 누르면 비운다.
+// 예전에 직접 적은 말(방과 후 등)은 "지금: …"으로 그대로 보인다.
+function timePicker({ name, disabled = false, get, set }) {
+  const chips = ["1","2","3","4","5","6","7","8"].map(n => [n, n + "교시"]);
+  const clockValue = /^\d{2}:\d{2}$/;
+  const presets = element("div", "time-presets");
+  presets.setAttribute("role", "group");
+  presets.setAttribute("aria-label", `${name} 시간`);
+  const clock = element("input", "time-clock");
+  clock.type = "time";
+  clock.disabled = disabled;
+  clock.setAttribute("aria-label", `${name} 시각`);
+  const other = element("span", "time-other");
+  const field = element("div", "time-field");
+  const draw = () => {
+    const value = get();
+    field.querySelectorAll(".time-chip").forEach(chip => chip.setAttribute("aria-pressed", String(chip.dataset.value === value)));
+    clock.value = clockValue.test(value) ? value : "";
+    const known = !value || clockValue.test(value) || chips.some(([, v]) => v === value);
+    other.hidden = known;
+    other.textContent = known ? "" : "지금: " + value;
+  };
+  const choose = value => { set(value); draw(); };
+  presets.append(element("span", "time-presets-label", "교시"));
+  for (const [text, value] of chips) {
+    const chip = element("button", "time-chip" + (/^\d$/.test(text) ? " period" : ""), text);
+    chip.type = "button";
+    chip.dataset.value = value;
+    chip.setAttribute("aria-label", value);
+    chip.disabled = disabled;
+    chip.addEventListener("click", () => choose(get() === value ? "" : value));
+    presets.append(chip);
+  }
+  clock.addEventListener("input", () => choose(clock.value));
+  const clockField = element("label", "time-clock-field");
+  clockField.append(element("span", "time-presets-label time-clock-label", "시각"), clock);
+  field.append(presets, clockField, other);
+  draw();
+  return { field, presets, clockField, clock, draw };
+}
+
 function renderDateRows() {
   const task = state.detail?.task;
   const dates = editingDates();
   const disabled = state.saving;
   state.rowsDrawn = true;
   $('dates-field').hidden = state.editType === '없음';
-  $('edit-dates').textContent = state.editingDates ? '날짜 편집 취소' : dates.length ? '날짜 고치기' : '날짜 넣기';
-  $('edit-dates').hidden = state.editType === '없음';
-  $('edit-dates').setAttribute('aria-label', $('edit-dates').textContent);
-  $('edit-dates').setAttribute('aria-expanded', String(!!state.editingDates));
-  $('edit-dates').disabled = disabled;
-  $('add-date').hidden = !state.editingDates || dates.length >= taskModel.MAX_DATES;
+  $('add-date').hidden = !state.editingDetails || dates.length >= taskModel.MAX_DATES;
   $('add-date').disabled = disabled;
   renderRepeat(task, dates);
   // 확인은 쪽지당 하나다. 날짜 항목이 하나면 그 옆에, 그 밖에는 제목 아래 처리 줄에 둔다.
   const reference = $('reference-seen');
   $('task-status-row').append(reference);
-  $('reference-label').hidden = reference.hidden || (!state.editingDates && dates.length === 1);
-  if (!state.editingDates) {
+  $('reference-label').hidden = reference.hidden || (!state.editingDetails && dates.length === 1);
+  if (!state.editingDetails) {
     $('date-rows').replaceChildren(...detailDateGroups(task, dates));
     if (!reference.hidden && dates.length === 1) $('date-rows').querySelector('.date-view').append(reference);
     return;
@@ -1963,22 +2057,78 @@ function renderDateRows() {
       const next = $('date-rows').children[index] || $('date-rows').lastElementChild;
       (next?.querySelector('input') || $('add-date')).focus();
     });
-    // 시간·교시(선택): 고르거나(1~6교시 등) 직접 적는다(15:30). 비우면 달력에 이름만 보인다.
-    const time = element('input');
-    time.maxLength = taskModel.TIME_MAX;
-    time.autocomplete = 'off';
-    time.placeholder = '선택';
-    time.setAttribute('list', 'time-presets');
-    time.value = entry.time || '';
-    time.disabled = disabled;
-    time.addEventListener('input', () => {
-      const value = time.value.trim();
-      if (value) entry.time = value;
-      else delete entry.time;
+    // 시간(선택, 11/30 사용자): 교시 1~8은 단추, 시계 시각은 시각 칸(오전·오후가 보이는 시각 고르기). 같은 단추를 다시 누르면 비운다.
+    const timePick = timePicker({
+      name: `날짜 ${index + 1}`, disabled, get: () => entry.time || "",
+      set: value => { if (value) entry.time = value; else delete entry.time; delete entry.timeSource; delete entry.timeQuote; delete entry.timeSuggest; markDirty(); }
     });
-    const nameRow = element('div', 'date-name-row');
-    nameRow.append(field('시간·교시', time), field('달력에 표시할 이름', label), remove);
-    row.append(field('날짜', date), field('날짜 지정', kind), endField, nameRow);
+    const { field: timeField, presets, clockField, clock } = timePick;
+    timeField.classList.add("date-field");
+    // 눈이 편한 편집(11/30 사용자 "그냥 눈이 편한 ui가 뭔지" → 시안): 평소에는 "언제 / 시간" 요약 한 줄씩, 누른 줄만 펼친다.
+    // 날짜가 하나면 이름 칸이 없다(제목이 곧 달력 이름). 여럿이면 "언제" 안에 이 날 할 일 칸과 빼기 단추.
+    const open = editOpen.get(entry) || {};
+    editOpen.set(entry, open);
+    const line = (name, part, panel) => {
+      const box = element("div", "edit-line");
+      const head = button("edit-line-head");
+      const value = element("span", "edit-line-value");
+      head.append(element("span", "edit-line-name", name), value, element("span", "edit-line-chev"));
+      panel.classList.add("edit-line-panel");
+      const show = on => { open[part] = on; box.classList.toggle("open", on); head.setAttribute("aria-expanded", String(on)); panel.hidden = !on; };
+      head.disabled = disabled;
+      head.addEventListener("click", () => show(!open[part]));
+      show(!!open[part]);
+      box.append(head, panel);
+      return { box, value, show };
+    };
+    const whenPanel = element("div", "date-edit-when");
+    date.setAttribute("aria-label", `날짜 ${index + 1} 날짜`);
+    kind.setAttribute("aria-label", `날짜 ${index + 1} 구분`);
+    whenPanel.append(date, kind, endField);
+    if (dates.length > 1) {
+      label.placeholder = "예: 결과 제출";
+      const name = field("이 날 할 일", label);
+      name.classList.add("edit-line-name-field");
+      remove.className = "button text-button small date-remove-text";
+      remove.textContent = "이 날짜 빼기";
+      remove.setAttribute("aria-label", `날짜 ${index + 1} 빼기`);
+      whenPanel.append(name, remove);
+    }
+    const when = line("언제", "when", whenPanel);
+    const whenText = () => {
+      const span = entry.kind === "기간" && entry.end ? " ~ " + shortDate(entry.end) : "";
+      return [entry.date ? shortDate(entry.date) + span : "날짜 고르기", KIND_NAMES[entry.kind], dates.length > 1 ? (entry.label || "이름 없음") : null].filter(Boolean).join(" · ");
+    };
+    const refreshWhen = () => { when.value.textContent = whenText(); };
+    whenPanel.addEventListener("input", () => setTimeout(refreshWhen));
+    whenPanel.addEventListener("change", () => setTimeout(refreshWhen));
+    refreshWhen();
+    const time = line("시간", "time", timeField);
+    // AI 시각 추천(11/30 사용자 "확실하지 않으면 추천으로"): 시간이 비었을 때 시간 줄 아래에 근거 구절과 함께 보인다. 넣기를 눌러야 칸이 채워지고, 저장은 선생님이.
+    const suggest = entry.timeSuggest?.time ? element("div", "time-suggest") : null;
+    if (suggest) {
+      const text = element("span", "time-suggest-text");
+      text.append(element("span", "time-suggest-label", "추천"), element("strong", null, entry.timeSuggest.time));
+      if (entry.timeSuggest.quote) { text.append(element("q", "time-suggest-quote", entry.timeSuggest.quote)); text.title = entry.timeSuggest.quote; }
+      const put = button("button small time-suggest-put", "넣기");
+      put.disabled = disabled;
+      put.addEventListener("click", () => { const value = entry.timeSuggest.time; entry.time = value; delete entry.timeSuggest; markDirty(); timePick.draw(); refreshTime(); });
+      suggest.append(text, put);
+      time.box.querySelector(".edit-line-head").after(suggest);
+    }
+    const refreshTime = () => {
+      time.value.textContent = entry.time || "없음"; time.value.classList.toggle("empty", !entry.time);
+      const ai = aiTimeMark(entry);
+      if (ai) time.value.append(ai);
+      if (suggest) suggest.hidden = !!entry.time;
+    };
+    // 고르면 요약 줄로 접힌다. 시각은 시·분을 다 고른 뒤(change) 접힌다.
+    presets.addEventListener("click", event => { if (event.target.closest(".time-chip")) { refreshTime(); time.show(false); } });
+    clockField.addEventListener("click", event => { if (event.target.closest(".time-chip")) { refreshTime(); time.show(false); } });
+    clock.addEventListener("input", refreshTime);
+    clock.addEventListener("change", () => { refreshTime(); if (clock.value) time.show(false); });
+    refreshTime();
+    row.append(when.box, time.box);
     return row;
   }));
 }
@@ -2001,7 +2151,8 @@ function enableForm() {
   const type = state.editType;
   $('detail-next').disabled = state.saving || state.dirty;
   $('edit-title').disabled = state.saving;
-  $('note-title-edit').disabled = state.saving;
+  $('detail-edit').disabled = state.saving;
+  $('detail-edit-cancel').disabled = state.saving;
   $('edit-memo').disabled = state.saving;
   const selector = $('detail-type');
   selector.value = type;
@@ -2016,8 +2167,7 @@ function enableForm() {
   $('candidate-discard').disabled = state.saving;
   $('candidate-restore').hidden = !task?.candidate?.discarded;
   $('candidate-restore').disabled = state.saving;
-  $('to-greeting').hidden = !task?.noteId || type === '없음';
-  $('to-greeting').disabled = state.saving;
+  $('detail-archive').hidden = !task?.noteId && type !== '없음';
   $('important').hidden = !task || !!task.candidate || task.type === '없음';
   drawPriority($('important'), priorityLevel(task), state.saving || state.dirty || pendingPriority === task?.id);
   $('pin').hidden = task?.type !== '할 일' || type !== '할 일' || !!task?.candidate;
@@ -2026,8 +2176,14 @@ function enableForm() {
   $('remove-task').hidden = !task || !!task.repeat || !!task.noteId || !!task.chatSource;
   $('remove-task').disabled = state.saving;
   $('open-messenger-note').hidden = !state.messenger.noteAction || state.demo || state.detail?.note?.verified !== true;
-  $('save').disabled = !state.dirty || state.saving;
-  $('save').hidden = !state.dirty || !!task?.candidate;
+  const editingDetails = !!state.editingDetails;
+  const actions = $('detail-edit-actions');
+  const save = $('save');
+  const saveContainer = editingDetails ? actions : $('edit-actions');
+  if (save.parentElement !== saveContainer) saveContainer.append(save);
+  actions.hidden = !editingDetails;
+  save.disabled = !state.dirty || state.saving;
+  save.hidden = !!task?.candidate || (!editingDetails && !state.dirty);
   const seen = task?.referenceSeen === true;
   $('reference-seen').hidden = task?.type !== '알아 둘 것' || !!task.candidate;
   $('reference-seen').disabled = seen || state.dirty || state.saving;
@@ -2241,7 +2397,9 @@ function renderNoteActions(actions) {
   const owners = contacts.map(contact => [contact.source, contact.label, contact.context].join(' '));
   $('note-contact-check').hidden = contacts.length < 2 ||
     contacts.every(contact => contact.context) && new Set(owners).size === contacts.length;
-  const links = (actions?.links ?? []).map(({ value, source }) => {
+  const bodyLinks = new Set(Array.from(document.querySelectorAll('#original-body a.note-link, #reply-body a.note-link'), link => link.href));
+  const extraLinks = (actions?.links ?? []).filter(({ value, source }) => source !== '이번 쪽지' || !bodyLinks.has(value));
+  const links = extraLinks.map(({ value, source }) => {
     const row = element('li', 'note-contact');
     const { host, pathname } = new URL(value);
     const label = host + (pathname === '/' ? '' : pathname);
@@ -2373,35 +2531,16 @@ $('add-memo').addEventListener('click', () => {
   $('edit-memo').focus();
 });
 
-function renderTitleEditor(task, note) {
+function renderDetailEditor(task) {
   const input = $('edit-title');
-  const directEdit = !!task.candidate;
-  const editing = directEdit || !!state.editingTitle;
-  const preview = $('task-title-view');
+  const editing = !!state.editingDetails;
+  input.hidden = !editing && !task.candidate;
+  $('edit-title-label').hidden = input.hidden;
   $('task-title-text').textContent = input.value;
-  preview.hidden = editing;
-  input.hidden = !editing;
-  const toggle = $('note-title-edit');
-  toggle.hidden = directEdit;
-  toggle.textContent = editing ? '제목 편집 취소' : '제목 고치기';
-  toggle.setAttribute('aria-label', editing ? '업무 제목 편집 취소' : '업무 제목 고치기');
-  toggle.setAttribute('aria-expanded', String(editing));
+  $('task-title-view').hidden = !input.hidden;
+  $('detail-edit').setAttribute('aria-expanded', String(editing));
+  $('edit-form').classList.toggle('editing-details', editing);
 }
-
-$('note-title-edit').addEventListener('click', () => {
-  if (!state.detail || state.saving) return;
-  const { task, note } = state.detail;
-  state.editingTitle = !state.editingTitle;
-  if (!state.editingTitle) {
-    $('edit-title').value = task.title;
-    refreshDraftState(task);
-  }
-  renderTitleEditor(task, note);
-  if (state.editingTitle) {
-    $('edit-title').focus();
-    $('edit-title').select();
-  }
-});
 
 function renderDetail(detail, reset = false) {
   const { task, note, batch } = detail;
@@ -2413,10 +2552,7 @@ function renderDetail(detail, reset = false) {
     $('edit-memo').value = task.memo || '';
     state.editType = isCandidate(task) ? task.candidate.suggestedType : task.type;
     state.editDates = (task.dates || []).map(entry => ({ ...entry }));
-    if (reset) {
-      state.editingDates = false;
-      state.editingTitle = false;
-    }
+    if (reset) state.editingDetails = false;
     state.rowsDrawn = false;
   }
   $('detail-content').hidden = false;
@@ -2428,7 +2564,7 @@ function renderDetail(detail, reset = false) {
   $('forwarded-draft-source').hidden = !state.forwardedDraft;
   $('forwarded-draft-text').textContent = detail.forwardedText || '';
   renderWhen(task, note);
-  renderTitleEditor(task, note);
+  renderDetailEditor(task);
   $('verify-badge').hidden = task.noteState !== 'unverified';
   $('refine').hidden = !task.noteId;
   const optionalMemo = !!(task.noteId || task.chatSource);
@@ -2832,10 +2968,10 @@ async function refreshDetail(reset = false) {
     const detail = await api.detail(state.selected);
     if (request === state.detailToken) {
       renderDetail(detail, reset);
-      // 검토할 쪽지의 "날짜" 버튼: 자세히를 열면서 날짜 고치기를 바로 연다.
+      // 검토할 쪽지에서 날짜를 눌렀다면 바로 날짜 칸에 초점을 둔다.
       if (state.pendingDateEdit === detail.task.id) {
         state.pendingDateEdit = null;
-        if (!state.editingDates) $('edit-dates').click();
+        if (!state.editingDetails) openDetailEditor({ focusDate: true });
       }
       if (state.readingSelection) {
         state.readingSelection = false;
@@ -2861,7 +2997,7 @@ function openDetail(taskId, chatId, focusKey) {
   state.selected = taskId;
   state.selectedChat = chatId;
   state.forwardedDraft = null;
-  state.editingTitle = false;
+  state.editingDetails = false;
   arrangeForwardedDraft(false);
   state.chatLoaded = false;
   state.readingSelection = !!taskId;
@@ -2876,7 +3012,6 @@ function openDetail(taskId, chatId, focusKey) {
   panel.scrollTop = 0;
   $('detail-content').hidden = true;
   $('detail-toolbar').hidden = true;
-  $('detail-more').open = false;
   $('chat-original').hidden = true;
   $('same-work').hidden = true;
   $('detail-heading').textContent = chatId ? '대화 묶음' : '자세히';
@@ -3016,7 +3151,6 @@ function closeDetail() {
   state.dirty = false;
   $('detail-content').hidden = true;
   $('detail-toolbar').hidden = true;
-  $('detail-more').open = false;
   $('chat-original').hidden = true;
   $('same-work').hidden = true;
   $('detail-heading').textContent = '자세히';
@@ -3523,6 +3657,7 @@ function showSettingsTab(tab, { focus = false } = {}) {
   $('settings-body').scrollTop = 0;
   if (settingsTab === 'agents') void refreshProjectAgents();
   try { localStorage.setItem('calendar-settings-tab', settingsTab); } catch {}
+  if (settingsTab === 'about' && !state.demo) void loadBackupSizes();
 }
 
 for (const button of document.querySelectorAll('.settings-tabs [data-tab-target]')) {
@@ -3656,7 +3791,7 @@ function toggleFeedback(open, returnFocus = false) {
 $('feedback-open').addEventListener('click', () => toggleFeedback($('feedback-pop').hidden));
 $('feedback-cancel').addEventListener('click', () => toggleFeedback(false, true));
 $('feedback-pop').addEventListener('keydown', event => {
-  if (event.key === 'Escape') { event.stopPropagation(); toggleFeedback(false, true); }
+  if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); toggleFeedback(false, true); }
   if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); $('feedback-pop').requestSubmit(); }
 });
 // 바깥을 누르면 닫는다. 다른 창(다른 프로그램)을 눌러 캘린더가 뒤로 가도 닫는다(2026-11-15 “다른 영역 누르면 닫히게”). 쓴 글은 남는다.
@@ -4033,6 +4168,42 @@ $('google-disconnect').addEventListener('click', () => void googleAction(async (
   setMessage('google-status', remove ? '연결을 끊고 구글의 학교 캘린더를 지웠습니다.' : '연결을 끊었습니다. 구글에 넣은 일정은 남아 있습니다.');
 }));
 
+let backupSizes = null;
+let pendingBackupSizes = null;
+
+function backupSizeText(bytes) {
+  const units = ['B', 'KiB', 'MiB', 'GiB'];
+  let index = 0;
+  while (bytes >= 1024 && index < units.length - 1) { bytes /= 1024; index++; }
+  return bytes.toLocaleString('ko-KR', { maximumFractionDigits: 2 }) + ' ' + units[index];
+}
+
+function showBackupTotal() {
+  if (!backupSizes) return;
+  const selected = ($('backup-note-files').checked ? backupSizes.noteBytes : 0) +
+    ($('backup-lesson-files').checked ? backupSizes.lessonBytes : 0);
+  $('backup-size-total').textContent = '선택한 파일 합계(압축 전) ' + backupSizeText(selected) + ' · 업무·쪽지 본문 등 기본 자료는 별도로 포함됩니다.';
+}
+
+async function loadBackupSizes() {
+  if (pendingBackupSizes) return;
+  backupSizes = null;
+  $('backup-note-size').textContent = $('backup-lesson-size').textContent = '';
+  $('backup-size-total').textContent = '파일 용량을 확인하고 있습니다.';
+  try {
+    pendingBackupSizes = api.backupSizes();
+    backupSizes = await pendingBackupSizes;
+    $('backup-note-size').textContent = backupSizeText(backupSizes.noteBytes);
+    $('backup-lesson-size').textContent = backupSizeText(backupSizes.lessonBytes);
+    showBackupTotal();
+  } catch (error) {
+    $('backup-size-total').textContent = '용량을 확인하지 못했습니다. ' + error.message;
+  } finally { pendingBackupSizes = null; }
+}
+
+$('backup-note-files').addEventListener('change', showBackupTotal);
+$('backup-lesson-files').addEventListener('change', showBackupTotal);
+
 function renderBackup() {
   const busy = !!state.backingUp;
   $('backup-settings').hidden = !!state.demo;
@@ -4060,8 +4231,10 @@ async function backupAction(run) {
 
 $('backup-create').addEventListener('click', () => void backupAction(async () => {
   setMessage('backup-status', '백업을 만들고 있습니다.');
-  const result = await api.createBackup();
-  setMessage('backup-status', result.saved ? `백업을 저장했습니다. 업무 ${result.tasks}건, 쪽지 ${result.notes}건 · ${result.file}` : '');
+  const result = await api.createBackup({
+    noteFiles: $('backup-note-files').checked, lessonFiles: $('backup-lesson-files').checked
+  });
+  setMessage('backup-status', result.saved ? `백업을 저장했습니다. 업무 ${result.tasks}건, 쪽지 ${result.notes}건 · ${result.file}${result.missingLessons ? ' · 찾지 못해 제외한 수업 자료 ' + result.missingLessons + '건' : ''}` : '');
 }));
 $('backup-restore').addEventListener('click', () => void backupAction(async () => {
   if (state.dirty) throw new Error('자세히에서 저장하지 않은 변경을 먼저 저장해 주세요.');
@@ -4071,6 +4244,7 @@ $('backup-restore').addEventListener('click', () => void backupAction(async () =
   if (!result.restored) { setMessage('backup-status', ''); return; }
   if (state.selected || state.selectedChat) closeDetail();
   sync(result.snapshot);
+  void loadBackupSizes();
   setMessage('backup-status', `되돌렸습니다. 되돌리기 전 자료는 ${result.safety}에 있습니다.${result.aiReset ? ' AI 연결이 꺼졌으니 위에서 다시 연결해 주세요.' : ''}`);
 }));
 async function resolveRules(choice) {
@@ -4307,6 +4481,13 @@ $('profile-save').addEventListener('click', async () => {
 const KIND_NAMES = { 까지: '마감', 그날: '일정', 기간: '기간' };
 
 // 업무 추가 창: 날짜 고치기와 같은 칸(날짜·종류·끝 날짜·시간·교시)을 쓴다.
+// 시간은 교시(드롭다운)나 시각 중 하나. 고른 값은 숨은 칸 create-time에 둔다(form.reset()이면 모두 비워짐).
+for (const [id, other] of [['create-period', 'create-clock'], ['create-clock', 'create-period']]) {
+  $(id).addEventListener('input', () => {
+    if ($(id).value) $(other).value = '';
+    $('create-time').value = $('create-period').value || $('create-clock').value;
+  });
+}
 function showCreate(date, mode = 'direct', incoming = null) {
   if ($('create-dialog').open) { window.setCreateMode?.(mode);return; }
   $('create-form').reset();
@@ -4366,10 +4547,11 @@ function updateCreateOptions() {
   option.hidden = option.disabled = reference || extra > 0;
   if (kind.value === '기한 없음' && option.disabled) kind.value = '그날';
   const loose = kind.value === '기한 없음';
-  for (const input of [$('create-due'), $('create-time')]) {
+  for (const input of [$('create-due'), $('create-period'), $('create-clock')]) {
     input.disabled = loose;
     input.closest('label').hidden = loose;
   }
+  $('create-time').disabled = loose;
   const repeatable = !reference && !extra && (kind.value === '까지' || kind.value === '그날');
   const repeatEnabled = $('create-repeat-enabled');
   repeatEnabled.disabled = !repeatable;
@@ -4432,11 +4614,15 @@ async function saveDetail(type = state.editType) {
   const id = state.selected;
   if (!id || state.saving) return;
   const previousType = state.detail?.task.type;
+  const wasEditing = state.editingDetails;
   state.editType = type;
   if (type !== '없음' && !$('edit-form').reportValidity()) return;
   state.saving = true;
   enableForm();
   const dates = type === '없음' ? undefined : editingDates().map(({ date, end, label, kind, done, time, received }) => ({ date, label, kind, ...(time && { time }), ...(kind === '까지' && { done: done === true }), ...(kind === '그날' && done === true && { done: true }), ...(kind === '그날' && received === true && { received: true }), ...(kind === '기간' && { end }) }));
+  // 날짜가 하나면 달력 이름 칸을 따로 두지 않는다. 제목을 고치면 달력 이름도 같이 바뀐다(11/30 사용자 "업무 제목하고 달력 제목하고 헷갈려").
+  const oldTitle = state.detail?.task.title;
+  if (dates?.length === 1 && $('edit-title').value.trim() !== oldTitle) dates[0].label = $('edit-title').value.trim().slice(0, taskModel.LABEL_MAX);
   const input = { title: $('edit-title').value, type, dates, memo: $('edit-memo').value, revision: state.revision };
   // 반복 회차의 제목·날짜를 바꾸면 뒤 회차도 같이 바꿀지 묻는다(뒤에 함께 바뀔 회차가 있을 때만).
   const saved = state.detail?.task;
@@ -4468,7 +4654,7 @@ async function saveDetail(type = state.editType) {
     if (id !== state.selected) return;
     const message = type === previousType ? '변경을 저장했습니다.'
       : type === '할 일' ? '할 일로 옮겼습니다.'
-      : type === '없음' ? '다른 메시지로 옮겼습니다.' : '확인할 것으로 옮겼습니다.';
+      : type === '없음' ? '기타으로 옮겼습니다.' : '확인할 것으로 옮겼습니다.';
     flash('detail-message', message);
   } catch (error) {
     if (id === state.selected) setMessage('detail-message', error.message, true);
@@ -4476,6 +4662,7 @@ async function saveDetail(type = state.editType) {
     if (id === state.selected) {
       state.saving = false;
       enableForm();
+      if (wasEditing && !state.editingDetails) $('detail-edit').focus({ preventScroll: true });
     }
   }
 }
@@ -4518,20 +4705,10 @@ $('next').addEventListener('click', () => stepMonth(1));
 $('today').addEventListener('click', () => { state.month = new Date(); state.dayKey = key(state.month); renderMonth(); });
 $('add-today').addEventListener('click', () => showCreate(key(new Date()), 'last'));
 $('detail-close').addEventListener('click', closeDetail);
-const detailMore = $('detail-more');
-detailMore.addEventListener('click', event => {
-  if (event.target.closest('button')) detailMore.open = false;
-});
-document.addEventListener('click', event => {
-  if (detailMore.open && !detailMore.contains(event.target)) detailMore.open = false;
-});
 document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && detailMore.open) {
-    detailMore.open = false;
-    detailMore.querySelector('summary').focus();
-    return;
-  }
-  if (event.key === 'Escape' && $('detail-panel').classList.contains('open') && !document.querySelector('dialog[open]')) closeDetail();
+  if (event.defaultPrevented || event.key !== 'Escape' || !$('detail-panel').classList.contains('open') || document.querySelector('dialog[open]')) return;
+  if (state.editingDetails && state.detail) cancelDetailEditor();
+  else closeDetail();
 });
 $('create-cancel').addEventListener('click', () => $('create-dialog').close());
 $('create-form').addEventListener('submit', async event => {
@@ -4565,9 +4742,8 @@ $('settings-open').addEventListener('click', () => openSettings());
 $('settings-close').addEventListener('click', () => $('settings-dialog').close());
 $('day-close').addEventListener('click', () => $('day-dialog').close());
 $('settings-dialog').addEventListener('close', () => { $('ai-key').value = ''; });
-// 설정·바뀐 점·업무 추가 창은 창 바깥(어두운 곳)을 누르면 닫힌다. 창 안에서 끌다가 밖에서 놓은 것은 닫지 않는다.
-for (const id of ['settings-dialog', 'changes-dialog', 'create-dialog', 'day-dialog', 'attachment-summary-dialog']) {
-  const dialog = $(id);
+// 창 안에서 시작한 드래그는 닫지 않는다. 바깥 클릭은 Esc와 같은 취소 처리를 거친다.
+for (const dialog of document.querySelectorAll('dialog')) {
   let downOutside = false;
   const outside = event => {
     const box = dialog.getBoundingClientRect();
@@ -4577,7 +4753,8 @@ for (const id of ['settings-dialog', 'changes-dialog', 'create-dialog', 'day-dia
   dialog.addEventListener('click', event => {
     const close = downOutside && event.target === dialog && outside(event);
     downOutside = false;
-    if (close && !(id === 'create-dialog' && dialog.dataset.createSaving === 'true')) dialog.close();
+    if (close && dialog.open && dialog.dataset.createSaving !== 'true' &&
+        dialog.dispatchEvent(new Event('cancel', { cancelable: true })) && dialog.open) dialog.close();
   });
 }
 $('ai-provider').addEventListener('change', () => { $('ai-key').value = ''; renderAiSettings(); });
@@ -4745,10 +4922,6 @@ $('show-external-ai-work').addEventListener('change', async event => {
     checkbox.disabled = false;
   }
 });
-$('rules').addEventListener('click', async () => {
-  try { await api.openRules(); }
-  catch (error) { setMessage('settings-error', error.message, true); }
-});
 $('refresh').addEventListener('click', async () => {
   $('refresh').disabled = true;
   setMessage('refresh-status', '읽는 중…');
@@ -4784,7 +4957,6 @@ function changeDetailType(type) {
   void saveDetail(type).finally(() => { $('detail-type').value = state.editType; });
 }
 $('detail-type').addEventListener('change', event => changeDetailType(event.target.value));
-$('to-greeting').addEventListener('click', () => changeDetailType('없음'));
 $('candidate-accept').addEventListener('click', async () => {
   const id = state.selected;
   const source = state.forwardedDraft;
@@ -4910,31 +5082,47 @@ $('add-date').addEventListener('click', () => {
   const dates = editingDates();
   if (dates.length >= taskModel.MAX_DATES) return;
   const last = dates.at(-1)?.date || key(new Date());
-  dates.push({ date: last, label: $('edit-title').value.slice(0, taskModel.LABEL_MAX), kind: '까지', done: false });
+  // 다음 날·이름 빈 채로 시작해 위 줄과 똑같아 보이지 않게(11/30). 새 줄은 "언제"를 펼쳐 둔다.
+  dates.push({ date: nextDay(last), label: '', kind: '까지', done: false });
+  editOpen.set(dates.at(-1), { when: true });
   markDirty();
   renderDateRows();
-  $('date-rows').querySelector('li:last-child input')?.focus();
+  $('date-rows').querySelector('li:last-child .date-edit-when input')?.focus();
 });
-// 날짜 고치기: 누르면 편집 칸이 열리고, 다시 누르면(고치기 취소) 고친 것을 버리고 닫는다. 날짜가 없으면 한 줄을 바로 넣는다.
-$('edit-dates').addEventListener('click', () => {
+function openDetailEditor({ focusDate = false } = {}) {
   const task = state.detail?.task;
   if (!task || state.saving) return;
-  if (state.editingDates) {
-    state.editingDates = false;
-    state.editDates = (task.dates || []).map(entry => ({ ...entry }));
-    state.rowsDrawn = false;
-    state.repeatFor = null;
-    refreshDraftState(task);
-    return;
+  state.editingDetails = true;
+  state.rowsDrawn = false;
+  renderDetailEditor(task);
+  enableForm();
+  if (focusDate && state.editType !== '없음') {
+    if (!editingDates().length) $('add-date').click();
+    else $('date-rows').querySelector('input')?.focus();
+  } else {
+    $('edit-title').focus();
+    $('edit-title').select();
   }
-  state.editingDates = true;
-  if (!editingDates().length) {
-    state.editDates = [{ date: key(new Date()), label: $('edit-title').value.slice(0, taskModel.LABEL_MAX), kind: '까지', done: false }];
-    markDirty();
-  }
-  renderDateRows();
-  $('date-rows').querySelector('input')?.focus();
+}
+
+function cancelDetailEditor() {
+  const task = state.detail?.task;
+  if (!task || state.saving) return;
+  state.editingDetails = false;
+  state.editDates = (task.dates || []).map(entry => ({ ...entry }));
+  if (!task.candidate) $('edit-title').value = task.title;
+  state.rowsDrawn = false;
+  state.repeatFor = null;
+  renderDetailEditor(task);
+  refreshDraftState(task);
+  $('detail-edit').focus();
+}
+
+$('detail-edit').addEventListener('click', () => {
+  if (state.editingDetails) cancelDetailEditor();
+  else openDetailEditor();
 });
+$('detail-edit-cancel').addEventListener('click', cancelDetailEditor);
 
 // 왼쪽 목록 탭: 한 번에 하나만 보이고, 탭의 건수는 늘 보인다. 고른 탭은 이 PC에 기억한다.
 function showView(view) {
@@ -4962,7 +5150,7 @@ document.querySelectorAll('.list-tabs [role="tab"]').forEach((tab, index, tabs) 
 });
 // 업무·쪽지 검색(2026-11-18 사용자 "대화방 검색보다 중요한게 쪽지 검색"): 탭과 상관없이 전체에서 찾고,
 // 결과마다 지금 어느 목록에 있는지(할 일·처리한 것·다른 메시지 등)와 받은 날을 붙인다. 찾기는 앱 안쪽(store.search)에서 한다.
-const SEARCH_VIEWS = { todo: '할 일', candidate: '분류할 것', reference: '확인할 것', done: '처리한 것', hidden: typeLabels['없음'] };
+const SEARCH_VIEWS = { todo: typeLabels['할 일'], candidate: '분류할 것', reference: '확인할 것', done: '처리한 것', hidden: typeLabels['없음'] };
 const search = { query: '', result: null, timer: null, token: 0 };
 
 // 찾은 말에 형광펜(mark). 찾기는 띄어쓰기·대소문자를 무시하므로(store.searchFold) 글자 사이 공백을 허용해 맞춘다.

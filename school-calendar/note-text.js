@@ -158,7 +158,8 @@ function restoreNoteAnswer(answer, note) {
     ...(Array.isArray(answer.dates) && { dates: answer.dates.map(date => date && typeof date === 'object' ?
       { ...date, label: restore(date.label), ...(typeof date.appliesTo === 'string' && { appliesTo: restore(date.appliesTo) }),
         ...(typeof date.shortLabel === 'string' && { shortLabel: restore(date.shortLabel) }),
-        ...(typeof date.shortScope === 'string' && { shortScope: restore(date.shortScope) }) } : date) })
+        ...(typeof date.shortScope === 'string' && { shortScope: restore(date.shortScope) }),
+        ...(typeof date.timeQuote === 'string' && { timeQuote: restore(date.timeQuote) }) } : date) })
   };
 }
 

@@ -77,10 +77,7 @@
 :root:is([data-skin="diary"], :not([data-skin])) .list-tabs button[aria-selected="true"] { background: #3b342b; }
 :root:is([data-skin="diary"], :not([data-skin])) :is(.group h3, .detail-section h3, .detail-heading h2, .settings-section > legend, .settings-section > h3, dialog h2) { font-family: var(--hand); font-weight: 400; font-size: 20px; line-height: 1.1; letter-spacing: 0; color: var(--ink); }
 :root:is([data-skin="diary"], :not([data-skin])) .calendar-header { position: relative; border-bottom: 3px double var(--rule-strong); }
-:root:is([data-skin="diary"], :not([data-skin])) .calendar-header::before {
-  content: ""; position: absolute; left: -14px; top: -12px; width: 92px; height: 22px; pointer-events: none;
-  background: url("skins/washi.svg") center / 100% 100%; transform: rotate(-6deg); z-index: 1;
-}
+:root:is([data-skin="diary"], :not([data-skin])) .calendar-header::before { content: none; }
 :root:is([data-skin="diary"], :not([data-skin])) .month-number { font-family: var(--serif); position: relative; z-index: 2; }
 :root:is([data-skin="diary"], :not([data-skin])) .year { font-family: var(--serif); }
 :root:is([data-skin="diary"], :not([data-skin])) .legend { font-family: var(--hand); font-size: 17px; }
@@ -144,10 +141,13 @@
 :root[data-skin="cute"] .calendar { background: var(--sheet); }
 :root[data-skin="cute"] .calendar-header { align-items: end; border-bottom: 2px solid #c2a195; }
 :root[data-skin="cute"] .month-number { color: #664149; font: 700 42px/1 var(--book-serif); }
-:root[data-skin="cute"] .month-number::after {
-  content: ""; display: inline-block; width: clamp(90px, 14cqi, 156px); aspect-ratio: 2.42;
-  vertical-align: -.12em; margin-inline: 10px 2px;
-  background: url("skins/cat-notebook.webp") center bottom / contain no-repeat;
+:root[data-skin="cute"] .legend::after {
+  content: "";
+  flex: 0 0 72px;
+  height: 30px;
+  margin-inline-start: auto;
+  background: url("skins/cat-notebook.webp") right center / contain no-repeat;
+  pointer-events: none;
 }
 :root[data-skin="cute"] .weekdays span { color: var(--ink-2); background: #f3e9dd; }
 :root[data-skin="cute"] .weekdays .weekday-sun { color: var(--red); }
@@ -221,10 +221,7 @@
 :root[data-skin="evening"] .pinned-group { border-left-color: var(--glow); }
 :root[data-skin="evening"] .calendar { background: transparent; }
 :root[data-skin="evening"] .calendar-header { position: relative; border-bottom: 1px solid #ffffff26; }
-:root[data-skin="evening"] .calendar-header::after {
-  content: ""; position: absolute; left: 52%; bottom: 24px; width: 80px; height: 54px; pointer-events: none;
-  background: url("skins/moon.svg") center / contain no-repeat;
-}
+:root[data-skin="evening"] .calendar-header::after { content: none; }
 :root[data-skin="evening"] .month-number { font-family: var(--brush); font-weight: 400; font-size: 46px; color: #f4f1e8; text-shadow: 0 0 22px #9db8ff40; }
 :root[data-skin="evening"] .month-unit { font-family: var(--brush); }
 :root[data-skin="evening"] .year { font-family: var(--night-serif); }
@@ -759,11 +756,6 @@
   background: var(--sheet); color: var(--ink);
 }
 :root[data-skin] .detail-action:hover:not(:disabled) { background: var(--selected); }
-:root[data-skin] .detail-menu {
-  padding: 4px; border-radius: var(--panel-control-radius);
-  box-shadow: 0 4px 14px #0002; background: var(--sheet);
-}
-:root[data-skin] .detail-menu button { border-radius: max(0px, calc(var(--panel-control-radius) - 3px)); }
 :root[data-skin] .dialog-actions { border-top: 1px solid var(--rule); padding-top: 10px; }
 :root[data-skin] :is(#edit-memo, #create-memo) { border-radius: var(--panel-control-radius); }
 :root[data-skin="diary"] :is(#edit-memo, #create-memo) {
@@ -781,9 +773,6 @@
 :root[data-skin="brutal"] .detail-action:not([aria-pressed="true"]) { border: 2px solid #111; box-shadow: 2px 2px 0 #111; background: var(--violet); }
 :root[data-skin="retro"] :is(#edit-memo, #create-memo) { background: white; box-shadow: inset 1px 1px #777; }
 :root[data-skin="retro"] .detail-action:not([aria-pressed="true"]) { background: var(--face); border: 2px outset #eee; }
-:root[data-skin="retro"] .detail-heading .detail-more > summary { color: white; }
-:root[data-skin="retro"] .detail-heading .detail-more > summary:hover { color: black; }
-:root[data-skin="retro"] .detail-heading .detail-menu button { color: var(--ink); }
 :root[data-skin="news"] :is(#task-title-view, dialog form > h2, dialog .dialog-body > h2, .settings-head h2) {
   padding-inline: 0; border-radius: 0;
 }
@@ -860,12 +849,9 @@
 :root[data-skin] .create-options .check-option:has(input:checked) { border-color: currentColor; }
 :root[data-skin] .create-options .check-option input { margin: 0; accent-color: var(--control-accent); }
 :root[data-skin] .create-type label { min-height: 28px; }
-:root[data-skin] .detail-more > summary,
 :root[data-skin] :is(.detail-heading, .settings-head) .button.icon-button {
   min-width: 32px; min-height: 32px; border-radius: var(--panel-control-radius);
 }
-:root[data-skin] .detail-more[open] > summary,
-:root[data-skin] .detail-more > summary:hover,
 :root[data-skin] :is(.detail-heading, .settings-head) .button.icon-button:hover:not(:disabled) {
   color: var(--control-accent); background: var(--control-wash);
 }
@@ -881,8 +867,7 @@
 .repeat-line[open] > summary::before { transform: rotate(135deg); }
 .repeat-line > summary:hover { text-decoration: underline; text-underline-offset: 3px; }
 :root[data-skin] .repeat-line[open] { padding-inline-start: 8px; border-inline-start: 2px solid var(--control-accent); }
-:root[data-skin] .detail-menu .task-mark[aria-pressed="true"] { font-weight: 700; color: var(--control-accent); background: var(--control-wash); }
-:root[data-skin] :is(.dialog-actions .button, .detail-action, .detail-more > summary, .repeat-line > summary, .detail-menu button, .settings-tabs button, .detail-heading .button, .settings-head .button):focus-visible,
+:root[data-skin] :is(.dialog-actions .button, .detail-action, .repeat-line > summary, .settings-tabs button, .detail-heading .button, .settings-head .button):focus-visible,
 :root[data-skin] .dialog-actions .button.primary:hover:focus-visible,
 :root[data-skin] .create-options label:has(input:focus-visible) {
   outline: 3px solid var(--control-focus); outline-offset: 2px;

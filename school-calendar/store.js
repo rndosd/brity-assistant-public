@@ -54,6 +54,7 @@ function aiStopError(message) {
 // 백업에 넣는 것(이름을 정해 둔다). 브라우저 캐시(profile)와 이전 백업은 넣지 않는다.
 const BACKUP_DATA_FILES = ['tasks.json', 'settings.json', 'message-views.json', '정리-기준.md', 'chat-choices.jsonl', 'lessons.json'];
 const BACKUP_DATA_FOLDERS = ['chats'];
+const WORKING_ATTACHMENTS = 'working-attachments';
 const BACKUP_INBOX_FILES = ['state.json', 'latest.json', 'digest.md'];
 const BACKUP_INBOX_FOLDERS = ['notes', 'files'];
 // 이 PC에만 맞는 설정은 백업에서 빼고, 되돌릴 때 지금 PC의 값을 쓴다.
@@ -66,7 +67,8 @@ const SHIPPED_RULES = new Set([
   '960ff50a9bf748a10d4ba85924054d85cfd5812a3c40b3de7f28b1239b85c2ac', // 2026-11-11 배포 ZIP
   'f7da6ab2f30e5af64e08b0f3ec3dcae741e654b987626b317679e01ddfd9ea6a', // 9bf0b76 첫 커밋
   'c1e1653bdd3517306f7c1f8e0b2900519344b9b9916dcd620ec24145948a8a15', // 4ea0138 전담 한 줄
-  'b1ee815920b8d6601a16df3731f64434282a8202b19dff1e33d947d488fa9f40' // 835b5e9 확인 필요 한 줄
+  'b1ee815920b8d6601a16df3731f64434282a8202b19dff1e33d947d488fa9f40', // 835b5e9 확인 필요 한 줄
+  'ec078c541f55103af4196fcb033e4aa2eb9c2b6d8b9e98bcc581608cd9323892' // e77a7a7 0.6.1~0.6.5
 ]);
 
 function textHash(text) {
@@ -191,6 +193,26 @@ function fields(input) {
     throw new CalendarError(`날짜는 ${model.MAX_DATES}개까지, 날짜·이름·까지/일정/기간을 모두 채워 주세요.`);
   }
   return { title, type: input.type, dates, reply: input.type !== '없음' && input.reply === true };
+}
+
+// AI가 읽은 시간(11/30 사용자 "확정을 바탕으로"): 근거 구절이 쪽지 제목·본문에 그대로 있고, 시간이 짧은 정해진 꼴일 때만 넣는다.
+// 통과하고 확실하면(timeSure) 시간을 넣고 timeSource 'ai'(화면에 AI 표시), 확실하지 않으면 timeSuggest(추천), 통과 못 하면 버린다. 시험 근거 .qa/time-suggest-20261130/결과.md.
+const AI_TIME = /^(?:\d{1,2}(?:\s*[~,]\s*\d{1,2})?교시|\d{2}:\d{2}|점심시간|방과\s?후|아침\s?활동\s?시간)$/u;
+function checkAiTimes(answer, note) {
+  if (!answer || !Array.isArray(answer.dates)) return answer;
+  const squash = text => String(text ?? '').replace(/\s+/g, '');
+  const source = squash(note?.title) + '\n' + squash(note?.body);
+  return { ...answer, dates: answer.dates.map(date => {
+    if (!date || typeof date !== 'object') return date;
+    const { time, timeQuote, timeSource, timeSure, timeSuggest, ...rest } = date;
+    const value = typeof time === 'string' ? time.trim() : '';
+    const quote = typeof timeQuote === 'string' ? timeQuote.trim() : '';
+    const ok = value && value.length <= model.TIME_MAX && AI_TIME.test(value) && quote.length >= 2 &&
+      !/\[(?:나|상대 \d+|학생 \d+|대상 \d+|대상 확인)\]/.test(quote) && source.includes(squash(quote));
+    if (!ok) return rest;
+    // 확실하면 바로 넣고(AI 표시), 아니면 추천으로만 남긴다(11/30 사용자 "확실하지 않으면 추천으로").
+    return timeSure === true ? { ...rest, time: value, timeQuote: quote, timeSource: 'ai' } : { ...rest, timeSuggest: { time: value, quote } };
+  }) };
 }
 
 function resultValue(result, fallbackTitle) {
@@ -748,7 +770,7 @@ class CalendarStore {
   }
 
   // 백업 ZIP 한 개(Buffer). API 키 같은 이 PC 전용 값은 넣지 않는다.
-  async backupBuffer() {
+  async backupBuffer({ noteFiles = true, lessonFiles = true } = {}) {
     const entries = [];
     for (const name of BACKUP_DATA_FILES) {
       let data = await fs.readFile(path.join(this.dataDir, name)).catch(error => { if (error.code === 'ENOENT') return null; throw error; });
@@ -767,20 +789,156 @@ class CalendarStore {
       if (data) entries.push({ name: `inbox/${name}`, data });
     }
     for (const folder of BACKUP_INBOX_FOLDERS) {
-      const items = await backup.collectFolder(path.join(this.inboxDir, folder), `inbox/${folder}`, rel => rel.endsWith('.tmp'));
+      if (folder === 'files' && !noteFiles) continue;
+      const items = await backup.collectFolder(path.join(this.inboxDir, folder), `inbox/${folder}`, rel => rel.endsWith('.tmp'), folder === 'files');
       if (folder === 'notes') inbox = items.length;
       entries.push(...items);
     }
-    const manifest = { kind: backup.KIND, version: 1, createdAt: new Date().toISOString(), tasks: this.tasks.length, notes: inbox };
-    return { buffer: backup.writeZip([{ name: backup.MANIFEST, data: Buffer.from(JSON.stringify(manifest, null, 2)) }, ...entries]), manifest };
+    await this.prepareBackupAttachments(entries, false, noteFiles);
+    const missingLessons = lessonFiles ? await this.bundleLessonFiles(entries) : 0;
+    const manifest = { kind: backup.KIND, version: 3, noteFiles, lessonFiles, missingLessons, createdAt: new Date().toISOString(), tasks: this.tasks.length, notes: inbox };
+    entries.unshift({ name: backup.MANIFEST, data: Buffer.from(JSON.stringify(manifest, null, 2)) });
+    try {
+      return { buffer: await backup.writeBackupZip(entries), manifest };
+    } catch (error) {
+      if (error instanceof backup.BackupLimitError) throw new CalendarError(error.message);
+      throw error;
+    }
   }
 
-  createBackup() {
-    return this.serialize(() => this.backupBuffer());
+  async backupFileSizes() {
+    const entries = [{ name: 'data/tasks.json', data: await fs.readFile(this.tasksPath) }];
+    for (const folder of BACKUP_INBOX_FOLDERS) {
+      entries.push(...await backup.collectFolder(path.join(this.inboxDir, folder), 'inbox/' + folder,
+        rel => rel.endsWith('.tmp'), folder === 'files'));
+    }
+    await this.prepareBackupAttachments(entries, false);
+    const noteBytes = entries.reduce((sum, entry) => sum + (entry.size || 0), 0);
+    const lessons = [{ name: 'data/lessons.json', data: Buffer.from(JSON.stringify(this.lessons)) }];
+    await this.bundleLessonFiles(lessons);
+    const lessonBytes = lessons.reduce((sum, entry) => sum + (entry.size || 0), 0);
+    return { noteBytes, lessonBytes };
+  }
+
+  createBackup(options) {
+    return this.serialize(() => this.backupBuffer(options));
+  }
+
+  // ZIP에는 PC 경로 대신 files/쪽지ID/...를 기록한다. 수정하지 않은 작업 사본은 복원 시 원본에서 만든다.
+  async prepareBackupAttachments(entries, restoring, includeFiles = true) {
+    const byName = new Map(entries.map(entry => [entry.name, entry]));
+    const taskEntry = byName.get('data/tasks.json');
+    const parse = entry => JSON.parse(entry.data.toString('utf8').replace(/^\uFEFF/, ''));
+    const encode = value => Buffer.from(JSON.stringify(value, null, 2) + '\n');
+    const savedTasks = parse(taskEntry);
+    const tasks = Array.isArray(savedTasks) ? savedTasks : savedTasks.tasks;
+    const byNote = new Map(tasks.map(task => [task.noteId, task]));
+    const copies = new Map(tasks.map(task => [task.id, task.downloadedAttachments]));
+    for (const task of tasks) delete task.downloadedAttachments;
+    for (const entry of byName.values()) {
+      const match = /^inbox\/notes\/([a-z0-9][a-z0-9_-]{0,127})\.json$/i.exec(entry.name);
+      if (!match) continue;
+      let note;
+      try { note = parse(entry); } catch { continue; } // 읽을 수 없는 기존 쪽지도 원문 그대로 보존한다.
+      if (note?.id !== match[1] || !Array.isArray(note.saved)) continue;
+      const task = byNote.get(note.id);
+      const links = includeFiles && copies.get(task?.id);
+      for (const [index, item] of note.saved.entries()) {
+        if (!item || typeof item.path !== 'string' || !item.path) continue;
+        const oldPath = item.path;
+        const parts = oldPath.replaceAll('\\', '/').split('/');
+        const filesAt = parts.findLastIndex((part, i) => part === 'files' && parts[i + 1] === note.id);
+        const relative = parts.slice(filesAt).join('/');
+        delete item.originalPath;
+        if (filesAt < 0 || parts[filesAt + 1] !== note.id || parts.length <= filesAt + 2 || !backup.safeEntryName(relative)) {
+          item.path = '';
+          continue;
+        }
+        item.path = restoring ? path.join(this.inboxDir, ...relative.split('/')) : relative;
+        const link = Array.isArray(links) && links.find(copy => copy?.source === oldPath);
+        if (!link || typeof link.name !== 'string' || !fileName(link.name)) continue;
+        const location = restoring ? null : await this.backupLinkedPath(task, link);
+        if (!restoring && !location) continue;
+        const name = location ? path.basename(location) : link.name;
+        const working = `data/${WORKING_ATTACHMENTS}/${note.id}/${index}/${name}`;
+        const original = byName.get('inbox/' + relative);
+        if (restoring) {
+          // 예전 ZIP의 다운로드 경로는 다른 PC의 동명 파일을 가리킬 수 있다.
+          if (!link.bundled) continue;
+          if (!byName.has(working)) {
+            if (!original || link.bundled !== 'original') throw new CalendarError('백업에서 연결된 첨부를 찾을 수 없습니다.');
+            entries.push({ name: working, data: original.data });
+          }
+          (task.downloadedAttachments ??= []).push({ source: item.path, name: link.name, atRoot: true,
+            folder: path.join(this.dataDir, WORKING_ATTACHMENTS, note.id, String(index)) });
+        } else {
+          const size = (await fs.stat(location)).size;
+          const identical = original?.size === size &&
+            (await fileDigest(location)) === (await fileDigest(original.path));
+          if (!identical) entries.push({ name: working, path: location, size });
+          (task.downloadedAttachments ??= []).push({ source: relative, name, bundled: identical ? 'original' : 'edited' });
+        }
+      }
+      entry.data = encode(note);
+    }
+    taskEntry.data = encode(savedTasks);
+  }
+
+  async bundleLessonFiles(entries) {
+    const entry = entries.find(item => item.name === 'data/lessons.json');
+    if (!entry) return 0;
+    const plan = JSON.parse(entry.data.toString('utf8').replace(/^\uFEFF/, ''));
+    const bundled = new Map();
+    let missing = 0;
+    for (const [id, record] of Object.entries(plan.records || {})) {
+      for (const [index, file] of record.files.entries()) {
+        const live = this.lessons.records[id]?.files[index];
+        const current = live && live.path === file.path &&
+          await this.trackedLink(this.lessonFileKey(live), live.path, live.track, false);
+        if (!current) { missing++; continue; }
+        let name = bundled.get(current.path);
+        if (!name) {
+          name = 'lesson-files/' + bundled.size + '/' + path.basename(current.path);
+          if (!backup.safeEntryName(name) || !fileName(path.basename(current.path))) throw new CalendarError('수업 자료의 파일 이름을 확인해 주세요.');
+          entries.push({ name, path: current.path, size: (await fs.stat(current.path)).size });
+          bundled.set(current.path, name);
+        }
+        file.path = name;
+        file.name = path.basename(current.path);
+        delete file.track;
+      }
+    }
+    entry.data = Buffer.from(JSON.stringify(plan, null, 2));
+    return missing;
+  }
+
+  restoreLessonFiles(entries) {
+    const entry = entries.find(item => item.name === 'data/lessons.json');
+    if (!entry) return;
+    const plan = JSON.parse(entry.data.toString('utf8').replace(/^\uFEFF/, ''));
+    const bundled = new Map(entries.filter(item => item.name.startsWith('lesson-files/')).map(item => [item.name, item]));
+    const folder = 'data/restored-lessons/' + randomUUID() + '/';
+    for (const record of Object.values(plan.records || {})) {
+      for (const file of record.files || []) {
+        if (!file.path?.startsWith('lesson-files/')) continue;
+        if (!bundled.has(file.path)) throw new CalendarError('백업에서 수업 자료를 찾을 수 없습니다.');
+        file.path = path.join(this.dataDir, folder.slice(5), file.path.slice('lesson-files/'.length));
+        delete file.track;
+      }
+    }
+    for (const [name, item] of bundled) item.name = folder + name.slice('lesson-files/'.length);
+    entry.data = Buffer.from(JSON.stringify(plan, null, 2));
+  }
+
+  async backupLinkedPath(task, link) {
+    const file = await this.downloadPath(task, link);
+    if (!file) return null;
+    const current = await this.trackedLink(this.downloadKey(task.id, link.source), file, link.track, false);
+    return current?.path;
   }
 
   // 되돌리기: 지금 자료를 data/되돌리기 전 백업/에 먼저 떠 두고, 백업 내용으로 바꾼다.
-  restoreBackup(buffer) {
+  restoreBackup(buffer, confirmSelection) {
     return this.serialize(async () => {
       let entries;
       try {
@@ -792,7 +950,18 @@ class CalendarStore {
       let manifest;
       try { manifest = JSON.parse(manifestEntry.data.toString('utf8')); } catch { manifest = null; }
       if (manifest?.kind !== backup.KIND) throw new CalendarError('브리티 메신저 캘린더 백업 파일이 아닙니다.');
+      if (confirmSelection && (manifest.noteFiles === false || manifest.lessonFiles === false || manifest.missingLessons > 0)) {
+        if (!await confirmSelection(manifest)) return { canceled: true };
+      }
       const allowed = name => {
+        if (name.startsWith('lesson-files/')) {
+          const parts = name.split('/');
+          return parts.length === 3 && /^\d+$/.test(parts[1]) && !!fileName(parts[2]);
+        }
+        if (name.startsWith(`data/${WORKING_ATTACHMENTS}/`)) {
+          const parts = name.split('/');
+          return parts.length === 5 && NOTE_ID.test(parts[2]) && /^\d+$/.test(parts[3]) && !!fileName(parts[4]);
+        }
         const [root, first, ...rest] = name.split('/');
         if (root === 'data') return rest.length ? BACKUP_DATA_FOLDERS.includes(first) : BACKUP_DATA_FILES.includes(first);
         if (root === 'inbox') return rest.length ? BACKUP_INBOX_FOLDERS.includes(first) : BACKUP_INBOX_FILES.includes(first);
@@ -812,13 +981,15 @@ class CalendarStore {
         throw new CalendarError('백업 파일의 업무 목록이 손상되어 되돌리지 않았습니다.');
       }
 
+      this.restoreLessonFiles(files);
+      await this.prepareBackupAttachments(files, true);
       const safetyDir = path.join(this.dataDir, BEFORE_RESTORE);
       await fs.mkdir(safetyDir, { recursive: true });
       const safety = path.join(safetyDir, `되돌리기-전-${stampNow()}.zip`);
       await fs.writeFile(safety, (await this.backupBuffer()).buffer, { flag: 'wx' });
 
       for (const name of BACKUP_DATA_FILES) if (name !== 'settings.json') await fs.rm(path.join(this.dataDir, name), { force: true });
-      for (const folder of BACKUP_DATA_FOLDERS) await fs.rm(path.join(this.dataDir, folder), { recursive: true, force: true });
+      for (const folder of [...BACKUP_DATA_FOLDERS, WORKING_ATTACHMENTS]) await fs.rm(path.join(this.dataDir, folder), { recursive: true, force: true });
       for (const name of BACKUP_INBOX_FILES) await fs.rm(path.join(this.inboxDir, name), { force: true });
       for (const folder of BACKUP_INBOX_FOLDERS) await fs.rm(path.join(this.inboxDir, folder), { recursive: true, force: true });
       for (const entry of files) {
@@ -2520,7 +2691,7 @@ class CalendarStore {
       const rawAnswer = await refiner(source, {
         rulesPath: this.rulesPath, codexExecutable: this.settings.codexExecutable, claudeExecutable: this.settings.claudeExecutable, profile: this.settings.profile ?? null
       });
-      const answer = resultValue(restoreNoteAnswer(rawAnswer, note), start.task.title);
+      const answer = resultValue(checkAiTimes(restoreNoteAnswer(rawAnswer, note), note), start.task.title);
       if (rawAnswer?.summary === undefined) answer.summary = start.task.summary || '';
       // AI의 원래 답에는 확인 필요 표시도 남긴다(지침을 고칠 때 비교용).
       const evidence = answer.type === '없음' ? null : resolveNoteEvidence(source, rawAnswer?.evidence);

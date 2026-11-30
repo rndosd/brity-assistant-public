@@ -12,6 +12,7 @@ const taskModel = (() => {
   // 시간·교시(선택): 선생님이 직접 적은 그대로("6교시", "15:30"). AI는 채우지 않는다
   // (2026-11-12 시험에서 시작 시각과 준비·회신 시각을 못 가려 자동 분류는 뺐다).
   const TIME_MAX = 12;
+  const TIME_QUOTE_MAX = 120;
 
   function cleanTime(value) {
     return (typeof value === 'string' ? value : '').replace(/[\u0000-\u001f]+/g, ' ').trim().slice(0, TIME_MAX).trim();
@@ -62,9 +63,19 @@ const taskModel = (() => {
       else if (entry.kind === '그날' && item.done === true) entry.done = true;
       // 받은 날에 놓은 기한 없는 할 일(코드가 채움, store.withReceivedDay)은 표시를 지킨다.
       if (entry.kind === '그날' && item.received === true) entry.received = true;
-      // 시간·교시는 선생님 입력(strict)에서만 받는다. AI 답에 있어도 버린다.
-      const time = strict ? cleanTime(item.time) : '';
+      // 시간·교시: 선생님 입력(strict)은 그대로 받는다. AI 답은 store가 근거 구절을 원문과 대조해 통과시킨 것(timeSource 'ai')만 받는다(11/30 사용자 "확정을 바탕으로").
+      // AI가 넣은 시간은 timeSource·timeQuote를 함께 남겨 화면에 AI 표시를 한다. 선생님이 시간을 고치면 화면이 두 값을 지운다.
+      // 확실하지 않은 AI 시각은 timeSuggest {time, quote}로 남겨 편집에서 추천으로 보인다(시간이 비어 있을 때만).
+      const cleanQuote = value => typeof value === 'string' ? value.replace(/[\u0000-\u001f]+/g, ' ').trim().slice(0, TIME_QUOTE_MAX) : '';
+      const time = strict || item.timeSource === 'ai' ? cleanTime(item.time) : '';
       if (time) entry.time = time;
+      if (time && item.timeSource === 'ai') {
+        entry.timeSource = 'ai';
+        const quote = cleanQuote(item.timeQuote);
+        if (quote) entry.timeQuote = quote;
+      }
+      const suggested = !time && item.timeSuggest && typeof item.timeSuggest === 'object' ? cleanTime(item.timeSuggest.time) : '';
+      if (suggested) entry.timeSuggest = { time: suggested, quote: cleanQuote(item.timeSuggest.quote) };
       // 같은 날의 마감도 업무 이름이나 시각이 다르면 각각 저장한다.
       if (result.some(other => other.date === entry.date && other.kind === entry.kind &&
         (entry.kind !== '까지' || (other.label === entry.label && other.time === entry.time)))) continue;

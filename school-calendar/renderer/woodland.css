@@ -53,10 +53,7 @@
 }
 :root[data-skin="woodland"] .settings-tabs button[aria-selected="true"] { background: var(--selected); color: var(--ink); box-shadow: inset 0 -2px var(--key-face); }
 :root[data-skin="woodland"] :is(.today-line, .month-number, .agenda-heading, .original-title) { font-family: var(--panel-heading-font); }
-:root[data-skin="woodland"] .month-number::after {
-  content: ""; display: inline-block; width: 66px; height: 54px; margin-inline-start: 8px; vertical-align: -.12em;
-  background: url("skins/squirrel-study.png") center bottom / contain no-repeat;
-}
+:root[data-skin="woodland"] .month-number::after { content: none; }
 :root[data-skin="woodland"] .todo::after {
   content: ""; display: block; width: 90px; height: 63px; margin: 18px auto 4px;
   background: url("skins/squirrel-sleep.png") center / contain no-repeat; pointer-events: none;
