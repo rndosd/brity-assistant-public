@@ -280,7 +280,20 @@ function detailListView() {
 }
 
 // 처리하거나 건너뛰기 전의 목록 순서를 기억한다.
+function agendaQueueRows(queue) {
+  return $('agenda').hidden ? [] : [...$('agenda').querySelectorAll(`[data-queue="${queue}"] .agenda-row`)];
+}
+
 function detailQueue(id) {
+  // 목록 보기의 상자에서 연 업무는 그 상자 안 차례를 따른다(날짜 없는 일은 달력 순서와 따로).
+  const origin = state.detailOrigin?.id === id ? state.detailOrigin.queue : null;
+  if (origin) {
+    const order = [...new Set(agendaQueueRows(origin).map(row => row.dataset.taskId))];
+    const current = order.indexOf(id);
+    if (current >= 0 && id === state.selected) {
+      return { id, view: 'agenda:' + origin, ids: [...order.slice(current + 1), ...order.slice(0, current)] };
+    }
+  }
   const view = detailListView();
   if (!['todo', 'reference', 'search'].includes(view)) return null;
   const rows = [...$(`view-${view}`).querySelectorAll('.row')];
@@ -292,6 +305,16 @@ function detailQueue(id) {
 }
 
 function advanceInList(queue, closeWhenEmpty = false) {
+  if (queue?.view.startsWith('agenda:')) {
+    if (state.selected !== queue.id || state.dirty || state.saving) return;
+    const origin = queue.view.slice(7);
+    const rows = agendaQueueRows(origin);
+    const next = queue.ids.map(id => rows.find(row => row.dataset.taskId === id)).find(Boolean);
+    if (!next) { if (closeWhenEmpty) closeDetail(); return; }
+    if (!selectTask(next.dataset.taskId, next.dataset.focusKey, origin)) return;
+    $('agenda').querySelector(`[data-queue="${origin}"] .agenda-row[data-task-id="${next.dataset.taskId}"]`)?.scrollIntoView({ block: 'nearest' });
+    return;
+  }
   if (!queue || state.selected !== queue.id || state.dirty || state.saving ||
       detailListView() !== queue.view || (queue.view === 'search' && queue.searchToken !== search.token)) return;
   const rows = [...$(`view-${queue.view}`).querySelectorAll('.row')];
@@ -398,7 +421,7 @@ async function toggleDone(task, index, done, source) {
     notice('변경을 저장한 뒤 끝냄을 표시할 수 있습니다.');
     return false;
   }
-  const queue = source === 'detail' && done ? detailQueue(task.id) : null;
+  const queue = (source === 'detail' || (source === 'agenda' && task.id === state.selected)) && done ? detailQueue(task.id) : null;
   completingTasks.add(task.id);
   try {
     const saved = await api.setDone(task.id, done, index, source === 'agenda' ? task.revision : undefined);
@@ -425,7 +448,7 @@ async function confirmReference(task, source) {
     if (source === 'agenda') notice('변경을 저장한 뒤 확인을 표시할 수 있습니다.');
     return false;
   }
-  const queue = source === 'detail' ? detailQueue(id) : null;
+  const queue = source === 'detail' || (source === 'agenda' && id === state.selected) ? detailQueue(id) : null;
   completingTasks.add(id);
   try {
     const saved = await api.markReferenceSeen(id, true, source === 'agenda' ? task.revision : undefined);
@@ -719,7 +742,8 @@ function agendaRow(task, entry, index, caption, tag) {
   if (tag) row.append(element('span', 'agenda-kind', tag));
   const level = priorityLevel(task);
   markCalendarPriority(row, level);
-  row.addEventListener('click', () => selectTask(task.id, row.dataset.focusKey));
+  row.dataset.taskId = task.id;
+  row.addEventListener('click', () => selectTask(task.id, row.dataset.focusKey, row.closest('[data-queue]')?.dataset.queue));
   item.append(row);
 
   const reference = task.type === '알아 둘 것';
@@ -751,8 +775,12 @@ function renderAgenda(today) {
   const groups = new Map();
   const late = agendaSection('지난 마감');
   late.classList.add('agenda-overdue');
-  const loose = agendaSection('○ 기한 없음');
-  const notices = agendaSection('날짜 없는 공지');
+  // 상자 이름은 왼쪽 탭 이름에 조건을 붙인다(12/1 사용자 "할 일(기한x) 확인할것(기한x) 이렇게 확실히").
+  const loose = agendaSection('○ 할 일 (기한 없음)');
+  const notices = agendaSection('확인할 것 (기한 없음)');
+  // 처리한 뒤 다음으로 넘어갈 차례(12/1 사용자 "기한없음 목록에서 처리할 때 바로 다음걸로 안 넘어가"): 상자마다 따로.
+  loose.dataset.queue = 'loose';
+  notices.dataset.queue = 'notices';
   const rows = [];
   for (const task of state.snapshot.tasks) {
     if (task.type === '없음' || isCandidate(task) || task.referenceSeen) continue;
@@ -773,8 +801,12 @@ function renderAgenda(today) {
       const since = entry?.date || receivedDay(task.datetime || '');
       const age = since && since <= today ? daysBetween(since, today) : null;
       const origin = entry && taskModel.manualLoose(task, entry) ? '등록' : '받음';
-      const caption = age == null ? (reference ? '확인할 것' : '기한 없음') : (age ? age + '일 전 ' : '오늘 ') + origin;
-      (reference ? notices : loose).append(agendaRow(task,entry,index,caption));
+      // 상자 이름이 이미 '할 일 (기한 없음)'·'확인할 것 (기한 없음)'이라 받은 날을 모를 때는 글자를 되풀이하지 않는다(12/1).
+      const caption = age == null ? '' : (age ? age + '일 전 ' : '오늘 ') + origin;
+      const item = agendaRow(task,entry,index,caption);
+      // 받은 지 일주일이 넘은 일은 받은 날 글자를 눈에 띄게(12/1 오른쪽 상자 다듬기).
+      if (age >= 7) item.querySelector('.agenda-caption')?.classList.add('stale');
+      (reference ? notices : loose).append(item);
       continue;
     }
     if (entryLate(task,entry,today)) {
@@ -823,8 +855,14 @@ function renderAgenda(today) {
   closeWeek();
   const content = element('div','agenda-content');
   const now = element('div','agenda-now');
+  now.dataset.queue = 'dated';
   if (late.childElementCount > 1) now.append(late);
   now.append(timeline);
+  // 오른쪽 상자 머리줄에도 왼쪽 주 머리줄처럼 건수를 단다.
+  for (const box of [loose, notices]) {
+    const count = box.querySelectorAll('.agenda-item').length;
+    if (count) box.firstChild.append(element('small', null, count + '건'));
+  }
   const side = element('div','agenda-side');
   if (loose.childElementCount > 1) side.append(loose);
   if (notices.childElementCount > 1) side.append(notices);
@@ -3022,7 +3060,9 @@ function openDetail(taskId, chatId, focusKey) {
   return true;
 }
 
-function selectTask(id, focusKey) {
+// origin: 목록 보기의 어느 상자(dated·loose·notices)에서 열었는지. 처리한 뒤 그 상자의 다음 업무로 넘어간다. 다른 곳에서 열면 비운다.
+function selectTask(id, focusKey, origin = null) {
+  state.detailOrigin = origin ? { id, queue: origin } : null;
   if (id === state.selected && state.detail) {
     markTaskOriginalsOpened(state.detail);
     return true;
