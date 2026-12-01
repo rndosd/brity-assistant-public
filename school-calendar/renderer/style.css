@@ -1548,3 +1548,13 @@ html:not(.tiny) .workspace:has(.detail-panel.open) #agenda {
 .agenda-side .agenda-process { margin:0; justify-self:end; }
 .agenda-side .agenda-process-slot { display:block; }
 .agenda-side .agenda-caption:empty { display:none; }
+
+/* 목록 보기 오른쪽 상자 더하기(12/1): 분류할 것, 지난 확인할 것(접힘·모두 확인), 날짜 옆 학사일정. */
+.agenda-past > summary { list-style:none; cursor:pointer; }
+.agenda-past > summary::-webkit-details-marker { display:none; }
+.agenda-past > summary h3::before { content:'›'; display:inline-block; width:14px; color:var(--ink-3); transition:transform .15s; }
+.agenda-past[open] > summary h3::before { transform:rotate(90deg); }
+.agenda-past .agenda-caption { color:var(--ink-3); }
+.agenda-past-all { margin-top:10px; }
+.agenda-date .agenda-school { margin-inline-start:8px; color:var(--ink-3); font-size:12px; font-weight:400; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; min-width:0; }
+.agenda-date .agenda-school.off { color:var(--overdue); }

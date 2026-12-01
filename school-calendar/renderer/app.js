@@ -818,6 +818,51 @@ function renderAgenda(today) {
     if (!groups.has(day)) groups.set(day, []);
     groups.get(day).push(agendaRow(task,entry,index,time,kind));
   }
+  // 목록에도 왼쪽 탭의 남은 일이 다 보이게(12/1 사용자 "월간에서 보이는거 목록에서 보이는거" → 추천안 진행).
+  // 분류할 것: 왼쪽 '분류할 것' 탭과 같은 것(원문·분류 확인이 필요한 쪽지와 대화방 후보). 정해야 끝나는 일이라 완료 단추는 두지 않는다.
+  const review = agendaSection('분류할 것');
+  review.dataset.queue = 'review';
+  const reviewTasks = state.snapshot.tasks.filter(task => isCandidate(task) || (!task.candidate && needsNoteReview(task)))
+    .sort((a, b) => (b.datetime || '').localeCompare(a.datetime || ''));
+  for (const task of reviewTasks) {
+    const entry = task.dates?.[0] || null;
+    const item = agendaRow(task, entry, entry ? 0 : -1, isCandidate(task) ? '대화방 후보' : checkLabel(task));
+    const process = item.querySelector('.agenda-process');
+    if (process) process.replaceWith(element('span', 'agenda-process-slot'));
+    review.append(item);
+  }
+  // 지난 확인할 것: 날짜가 모두 지났는데 아직 확인하지 않은 것. 왼쪽 '확인할 것' 탭에는 남아 있다. 평소엔 접어 두고 한꺼번에 확인할 수 있게.
+  // (지난 일정 ●은 왼쪽에서도 '처리한 것 · 날짜 지남'으로 옮기는 설계라 목록에 다시 올리지 않는다.)
+  const pastRefs = state.snapshot.tasks.filter(task => task.type === '알아 둘 것' && !task.referenceSeen && !task.candidate &&
+    task.dates?.length && task.dates.every(entry => lastDay(entry) < today))
+    .sort((a, b) => lastDay(b.dates.at(-1)).localeCompare(lastDay(a.dates.at(-1))));
+  const past = element('details', 'agenda-section agenda-past');
+  past.dataset.queue = 'past-ref';
+  past.open = !!state.agendaPastOpen;
+  past.addEventListener('toggle', () => { state.agendaPastOpen = past.open; });
+  if (pastRefs.length) {
+    const summary = element('summary');
+    const title = element('h3', null, '지난 확인할 것');
+    title.append(element('small', null, pastRefs.length + '건'));
+    summary.append(title);
+    past.append(summary);
+    for (const task of pastRefs) {
+      const index = task.dates.length - 1;
+      past.append(agendaRow(task, task.dates[index], index, shortDate(lastDay(task.dates[index])) + ' 지남'));
+    }
+    const all = button('button small agenda-past-all', '모두 확인');
+    all.addEventListener('click', async () => {
+      if (!window.confirm(`지난 확인할 것 ${pastRefs.length}건을 모두 확인한 것으로 옮길까요?`)) return;
+      all.disabled = true;
+      try {
+        for (const task of pastRefs) await api.markReferenceSeen(task.id, true, task.revision);
+        notice(`${pastRefs.length}건을 확인했습니다.`);
+      } catch (error) { notice(error.message); }
+      redraw();
+    });
+    past.append(all);
+  }
+  const schoolDays = schoolCalendar(state.snapshot.schoolEvents || [], state.snapshot.profile);
   // 날짜순: "언제 몰려 있나"를 보는 화면. 주로 묶고, 날짜를 왼쪽 열에 크게, 그날 일은 시각순.
   // 이번 주·다음 주 평일은 빈 날도 한 줄로 보여 몰린 날과 빈 날이 함께 보이게 한다.
   const mondayOf = value => { const date = fromKey(value); return key(shift(date, -((date.getDay() + 6) % 7))); };
@@ -847,6 +892,12 @@ function renderAgenda(today) {
     head.append(element('strong', null, (date.getMonth() + 1) + '월 ' + date.getDate() + '일 ' + WEEKDAYS[date.getDay()] + '요일'));
     if (day === today) head.append(element('em', null, '오늘'));
     else if (items.length >= 3) head.append(element('em', null, items.length + '건'));
+    // 학사일정은 내 일이 아니라 그날의 배경이라 줄로 넣지 않고 날짜 옆 흐린 글자로(급식은 월간에만).
+    const schoolDay = schoolDays.get(day);
+    if (schoolDay?.events.length) {
+      const label = element('span', 'agenda-school' + (schoolDay.off ? ' off' : ''), schoolDay.events.map(event => event.name).join(' · '));
+      head.append(label);
+    }
     if (!items.length) head.append(element('span','agenda-free', day === today ? '남은 업무 없음' : '비어 있음'));
     block.append(head);
     if (items.length) { const list = element('div','agenda-day-items'); list.append(...items); block.append(list); }
@@ -859,13 +910,19 @@ function renderAgenda(today) {
   if (late.childElementCount > 1) now.append(late);
   now.append(timeline);
   // 오른쪽 상자 머리줄에도 왼쪽 주 머리줄처럼 건수를 단다.
+  // 분류할 것은 왼쪽 탭처럼 쪽지와 대화방 후보를 나눠 센다(왼쪽은 대화방을 방 단위로, 여기는 후보 하나씩).
+  const reviewNotes = reviewTasks.filter(task => !isCandidate(task)).length, reviewCandidates = reviewTasks.length - reviewNotes;
+  if (reviewTasks.length) review.firstChild.append(element('small', null, [reviewNotes && `쪽지 ${reviewNotes}건`, reviewCandidates && `대화방 후보 ${reviewCandidates}건`].filter(Boolean).join(' · ')));
   for (const box of [loose, notices]) {
     const count = box.querySelectorAll('.agenda-item').length;
     if (count) box.firstChild.append(element('small', null, count + '건'));
   }
   const side = element('div','agenda-side');
+  // 오른쪽 순서: 정해야 할 것 → 기한 없는 할 일 → 기한 없는 확인할 것 → 지난 확인할 것(접힘).
+  if (review.childElementCount > 1) side.append(review);
   if (loose.childElementCount > 1) side.append(loose);
   if (notices.childElementCount > 1) side.append(notices);
+  if (pastRefs.length) side.append(past);
   content.append(now,side);
   $('agenda').replaceChildren(element('h2','agenda-heading','업무 목록'),content);
 }
