@@ -60,8 +60,20 @@ function readManifest(buffer, goe = false) {
 }
 
 // 결과 status: latest(최신), available(버튼으로 업데이트), full(Electron 판이 달라 전체 ZIP을 새로 받아야 함).
-async function checkForUpdate({ manifestUrl, current, electron, fetchImpl, signal, goe = false }) {
-  const manifest = readManifest(await fetchLimited(manifestUrl, { fetchImpl, limit: MAX_MANIFEST, signal }), goe);
+// mirrors: 원래 주소(GitHub 릴리스)에 닿지 못할 때 차례로 해 볼 다른 주소(12/1: 학교망에서 릴리스 파일 서버만 막힘 → GitHub Pages).
+// 모두 실패하면 원래 주소의 오류를 던진다(404면 '접근할 수 있는 업데이트 없음'). 받은 곳은 source로 돌려준다.
+async function fetchFirst(urls, read) {
+  let first = null;
+  for (const url of urls) {
+    try { return { value: await read(url), url }; } catch (error) { first ??= error; }
+  }
+  throw first;
+}
+
+async function checkForUpdate({ manifestUrl, mirrors = [], current, electron, fetchImpl, signal, goe = false }) {
+  const { value: manifest, url: source } = await fetchFirst([manifestUrl, ...mirrors],
+    async url => readManifest(await fetchLimited(url, { fetchImpl, limit: MAX_MANIFEST, signal }), goe));
+  manifest.source = source;
   if (compareVersions(manifest.version, current) <= 0) return { status: 'latest', version: manifest.version };
   const changes = manifest.changes.filter(entry => compareVersions(entry.version, current) > 0);
   if (manifest.electron && electron && manifest.electron !== electron) return { status: 'full', ...manifest, changes };
@@ -91,9 +103,13 @@ function patchEntries(entries, goe = false) {
   return files;
 }
 
-async function downloadPatch({ manifestUrl, update, stagingRoot, fetchImpl, signal, goe = false }) {
-  const buffer = await fetchLimited(assetUrl(manifestUrl, update.file), { fetchImpl, limit: MAX_PATCH, signal });
-  if (createHash('sha256').update(buffer).digest('hex') !== update.sha256) throw new Error('Checksum mismatch');
+// 패치도 업데이트 정보를 받은 곳부터, 안 되면 다른 주소에서 받는다. 어느 곳이든 지문이 같아야 쓴다.
+async function downloadPatch({ manifestUrl, mirrors = [], update, stagingRoot, fetchImpl, signal, goe = false }) {
+  const { value: buffer } = await fetchFirst([...new Set([manifestUrl, ...mirrors])], async url => {
+    const data = await fetchLimited(assetUrl(url, update.file), { fetchImpl, limit: MAX_PATCH, signal });
+    if (createHash('sha256').update(data).digest('hex') !== update.sha256) throw new Error('Checksum mismatch');
+    return data;
+  });
   const files = patchEntries(readZip(buffer), goe);
   const staging = path.join(stagingRoot, update.version);
   await fs.rm(staging, { recursive: true, force: true });

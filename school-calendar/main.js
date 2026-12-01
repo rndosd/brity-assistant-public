@@ -102,12 +102,25 @@ const releases = goeEdition
   : 'https://github.com/rndosd/brity-assistant-public/releases';
 const portableRoot = process.env.SCHOOL_CALENDAR_PORTABLE_ROOT ? path.resolve(process.env.SCHOOL_CALENDAR_PORTABLE_ROOT) : null;
 const manifestUrl = process.env.SCHOOL_CALENDAR_UPDATE_URL || `${releases}/latest/download/${goeEdition ? 'update-goe.json' : 'update.json'}`;
+
+
+const updateMirrors = process.env.SCHOOL_CALENDAR_UPDATE_URL ? [] : [`https://rndosd.github.io/calendar/updates/${goeEdition ? 'update-goe.json' : 'update.json'}`];
 const updatesEnabled = !demo && !!portableRoot;
 let update = { status: 'idle' };
 let updateRun = null;
 let whatsNew = null;
 
 const UPDATE_EVERY = 60 * 60 * 1000;
+
+
+
+const UPDATE_RETRY = 5 * 60 * 1000;
+const UPDATE_BLOCKED = '새 판을 받을 서버에 연결하지 못했습니다. 학교망에서는 GitHub 파일 서버가 막혀 있을 수 있습니다. ' +
+  '① 집이나 휴대폰 핫스팟 같은 다른 인터넷에서 캘린더를 켜 업데이트하거나, ' +
+  '② 다른 PC에서 전체 ZIP을 받아 USB로 옮긴 뒤 캘린더를 종료하고 지금 캘린더 폴더가 있는 곳에 덮어 풀어 주세요(모두 바꾸기). ' +
+  '업무·쪽지·설정은 캘린더 폴더 안 calendar-data에 있어 덮어 풀어도 그대로 남습니다.';
+let updateFailures = 0;
+let updateRetryTimer = null;
 
 function userDownloads() {
   const isolated = process.env.SCHOOL_CALENDAR_DOWNLOADS_DIR;
@@ -164,7 +177,7 @@ const noteWork = new NoteWork({
 
 function snapshot() {
   const saved = store.snapshot();
-  return { ...saved, messenger, appVersion: app.getVersion(), shortcutAvailable: !!launcherPath && fs.existsSync(launcherPath), loginStart: loginStartState(), feedback: { available: feedback.feedbackAvailable(), info: feedbackInfo() }, google: googleCalendar.view(), update: { enabled: updatesEnabled, status: update.status, version: update.version ?? null, changes: update.changes ?? [], error: update.error ?? null }, whatsNew, rangeImport, demo: !!demo, factchatOffered: factchatOffered(), factchatGuideAvailable, agentGuideVideoAvailable, collector: { status: collector.status, managed: collector.managed, checkedAt: collectorCheckedAt, imported: lastImported, unverified: collector.unverified ?? 0, busyReason: collector.status === 'in-use' ? collector.busyReason ?? null : null, goeReason: ['ready', 'in-use'].includes(collector.status) ? null : collector.goeReason ?? null, brityReason: collector.status === 'in-use' ? null : collector.brityReason ?? null }, activity, collectorAvailable: !demo && !store.inboxOverride, chatRefreshFailed, chatCollection: selectedChatCollection(saved.chatRooms) };
+  return { ...saved, messenger, appVersion: app.getVersion(), shortcutAvailable: !!launcherPath && fs.existsSync(launcherPath), loginStart: loginStartState(), feedback: { available: feedback.feedbackAvailable(), info: feedbackInfo() }, google: googleCalendar.view(), update: { enabled: updatesEnabled, status: update.status, version: update.version ?? null, changes: update.changes ?? [], error: update.error ?? null, checkedAt: update.checkedAt ?? null }, whatsNew, rangeImport, demo: !!demo, factchatOffered: factchatOffered(), factchatGuideAvailable, agentGuideVideoAvailable, collector: { status: collector.status, managed: collector.managed, checkedAt: collectorCheckedAt, imported: lastImported, unverified: collector.unverified ?? 0, busyReason: collector.status === 'in-use' ? collector.busyReason ?? null : null, goeReason: ['ready', 'in-use'].includes(collector.status) ? null : collector.goeReason ?? null, brityReason: collector.status === 'in-use' ? null : collector.brityReason ?? null }, activity, collectorAvailable: !demo && !store.inboxOverride, chatRefreshFailed, chatCollection: selectedChatCollection(saved.chatRooms) };
 }
 
 function publish() {
@@ -180,12 +193,28 @@ function checkUpdate(manual = false) {
     const previous = update;
     if (manual) { update = { ...update, status: 'checking', error: null }; publish(); }
     try {
-      const result = await updater.checkForUpdate({ manifestUrl, goe: goeEdition, current: app.getVersion(), electron: process.versions.electron, signal: lifetime.signal });
-      update = result.status === 'latest' ? { status: 'latest', version: app.getVersion(), checkedAt: Date.now() }
+      const result = await updater.checkForUpdate({ manifestUrl, mirrors: updateMirrors, goe: goeEdition, current: app.getVersion(), electron: process.versions.electron, signal: lifetime.signal });
+      updateFailures = 0;
+      // 같은 판을 이미 받아 두었으면(staged) 그대로 둔다.
+      if (previous.status === 'staged' && result.status === 'available' && previous.version === result.version) update = { ...previous, checkedAt: Date.now() };
+      else update = result.status === 'latest' ? { status: 'latest', version: app.getVersion(), checkedAt: Date.now() }
         : { status: result.status, version: result.version, changes: result.changes, checkedAt: Date.now(), manifest: result };
+      if (update.status === 'available') void stageUpdate();
     } catch (error) {
       if (error?.status === 404) update = { status: 'unavailable', checkedAt: Date.now() };
-      else update = manual ? { ...previous, status: 'failed', error: '새 판을 확인하지 못했습니다. 인터넷 연결을 확인한 뒤 다시 눌러 주세요.' } : previous;
+      else {
+        updateFailures += 1;
+        if (manual || updateFailures >= 2) {
+          // 이미 새 판을 알고 있으면 그 알림을 그대로 둔다(받기는 업데이트 버튼에서 다시 시도).
+          update = ['available', 'full', 'staged'].includes(previous.status) ? previous
+            : { status: 'unreachable', checkedAt: Date.now(), error: UPDATE_BLOCKED };
+        } else {
+          update = previous;
+          clearTimeout(updateRetryTimer);
+          updateRetryTimer = setTimeout(() => void checkUpdate(), UPDATE_RETRY);
+          updateRetryTimer.unref?.();
+        }
+      }
     } finally {
       updateRun = null;
       publish();
@@ -195,19 +224,39 @@ function checkUpdate(manual = false) {
   return updateRun;
 }
 
-// 업데이트 버튼: 패치를 받아 지문을 맞추고 풀어 둔 뒤, 교체 스크립트를 띄우고 앱을 끈다.
+
+
+
+let stageRun = null;
+function stageUpdate() {
+  if (stageRun || !updatesEnabled || update.status !== 'available' || !update.manifest) return stageRun;
+  const target = update;
+  stageRun = (async () => {
+    try {
+      const staging = await updater.downloadPatch({ manifestUrl: target.manifest.source || manifestUrl, mirrors: [manifestUrl, ...updateMirrors], goe: goeEdition,
+        update: target.manifest, stagingRoot: path.join(portableRoot, 'update-staging'), signal: lifetime.signal });
+      await fs.promises.writeFile(path.join(portableRoot, 'update-staging', 'pending.txt'), staging, 'utf8');
+      if (update.status === 'available' && update.version === target.version) { update = { ...update, status: 'staged', staging, error: null }; publish(); }
+    } catch { /* 다음 확인이나 업데이트 단추에서 다시 받는다. */ } finally { stageRun = null; }
+  })();
+  return stageRun;
+}
+
+// 업데이트 버튼: 패치를 받아 지문을 맞추고 풀어 둔 뒤(받아 두었으면 그대로), 교체 스크립트를 띄우고 앱을 끈다.
 async function applyUpdate() {
-  if (!updatesEnabled || update.status !== 'available' || !update.manifest) throw new CalendarError('지금 받을 수 있는 새 판이 없습니다.');
+  if (!updatesEnabled || !['available', 'staged'].includes(update.status) || !update.manifest) throw new CalendarError('지금 받을 수 있는 새 판이 없습니다.');
   if (collectorRun || messengerNoteRun || draining) throw new CalendarError('쪽지를 가져오거나 정리하는 중입니다. 잠시 뒤 다시 눌러 주세요.');
   if (noteWork.pending().length) throw new CalendarError('AI가 맡은 일을 마친 뒤 업데이트해 주세요.');
   const manifest = update.manifest;
+  if (stageRun) await stageRun;
+  const staged = update.status === 'staged' && update.staging && fs.existsSync(path.join(update.staging, 'update-apply.ps1')) ? update.staging : null;
   update = { ...update, status: 'downloading', error: null };
   publish();
-  let staging;
-  try {
-    staging = await updater.downloadPatch({ manifestUrl, goe: goeEdition, update: manifest, stagingRoot: path.join(portableRoot, 'update-staging'), signal: lifetime.signal });
+  let staging = staged;
+  if (!staging) try {
+    staging = await updater.downloadPatch({ manifestUrl: manifest.source || manifestUrl, mirrors: [manifestUrl, ...updateMirrors], goe: goeEdition, update: manifest, stagingRoot: path.join(portableRoot, 'update-staging'), signal: lifetime.signal });
   } catch {
-    update = { ...update, status: 'available', error: '새 판을 받지 못했습니다. 인터넷 연결을 확인한 뒤 다시 눌러 주세요.' };
+    update = { ...update, status: 'available', error: UPDATE_BLOCKED.replace('새 판을 받을 서버에 연결하지 못했습니다.', '새 판을 받지 못했습니다.') };
     publish();
     throw new CalendarError(update.error);
   }
@@ -506,7 +555,7 @@ function notifyInUse() {
     showWindow();
     void pollCollector(false, { manual: true, force: true });
   });
-  note.show();
+  showNotice(note);
 }
 
 function chatOptions() {
@@ -742,7 +791,7 @@ function showDeadlineAlert(digest, test = false) {
     body: lines.length ? lines.join('\n') : '오늘·내일 마감과 오늘 일정이 없습니다. (시험 알림)'
   });
   note.on('click', showWindow);
-  note.show();
+  showNotice(note);
   return true;
 }
 async function checkDeadlineAlert() {
@@ -1213,7 +1262,8 @@ function bindHandlers() {
   });
   bind('update-check', () => checkUpdate(true));
   bind('update-apply', applyUpdate);
-  bind('update-page', () => shell.openExternal(goeEdition && update.version
+  // 서룡판은 같은 저장소에 -seoryong 릴리스가 따로 있어 목록을 연다(최신 릴리스는 일반판).
+  bind('update-page', () => shell.openExternal(seoryongEdition ? releases : goeEdition && update.version
     ? `${releases}/download/v${update.version}/goe-messenger-calendar-windows-x64-${update.version}.zip`
     : `${releases}/latest`));
   bind('whats-new-dismiss', () => { whatsNew = null; return snapshot(); });
@@ -1556,8 +1606,8 @@ function createWindow() {
     window.hide();
     if (!trayHintShown && Notification.isSupported()) {
       trayHintShown = true;
-      new Notification({ title: messenger.appName, icon: path.join(__dirname, 'assets', 'app.png'),
-        body: '캘린더는 꺼지지 않고 작업 표시줄 오른쪽 트레이에서 계속 새 쪽지를 가져옵니다. 끄려면 트레이 아이콘을 오른쪽 클릭해 "종료"를 누르세요.' }).show();
+      showNotice(new Notification({ title: messenger.appName, icon: path.join(__dirname, 'assets', 'app.png'),
+        body: '캘린더는 꺼지지 않고 작업 표시줄 오른쪽 트레이에서 계속 새 쪽지를 가져옵니다. 끄려면 트레이 아이콘을 오른쪽 클릭해 "종료"를 누르세요.' }));
     }
   });
   // Windows를 끄거나 로그아웃할 때는 막지 않는다.
@@ -1573,6 +1623,25 @@ function showWindow() {
   if (!window.isVisible()) window.show();
   if (window.isMinimized()) window.restore();
   window.focus();
+}
+
+
+
+function repairToastShortcut() {
+  if (process.platform !== 'win32' || demo || !portableRoot) return;
+  const link = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Electron.lnk');
+  const same = (a, b) => !!a && !!b && path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
+  try {
+    if (!fs.existsSync(link)) return;
+    const current = shell.readShortcutLink(link);
+    if (!same(current.target, process.execPath)) return;
+    if (same(current.icon, icoPath) && current.description === messenger.appName) return;
+    shell.writeShortcutLink(link, 'update', { icon: icoPath, iconIndex: 0, description: messenger.appName });
+  } catch { /* 바로 가기를 못 고쳐도 알림과 앱은 그대로 쓴다. */ }
+}
+function showNotice(note) {
+  note.once('show', () => setTimeout(repairToastShortcut, 500));
+  note.show();
 }
 function createTray() {
   try {
@@ -1625,6 +1694,7 @@ if (!app.requestSingleInstanceLock()) {
     bindHandlers();
     createWindow();
     createTray();
+    repairToastShortcut();
     // 자동 갱신이 켜져 있으면 켤 때 한 번 가져오고, 그 뒤로는 고른 주기마다 가져온다.
     void ready.then(() => {
       scheduleAutoRefresh();

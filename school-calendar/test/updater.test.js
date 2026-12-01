@@ -91,3 +91,28 @@ test('GOE판과 브리티판은 서로의 업데이트 정보와 패치를 거�
   assert.throws(() => updater.patchEntries(goePatch), /Unexpected patch edition/);
   assert.throws(() => updater.patchEntries(readZip(patchZip()), true), /Unexpected patch edition/);
 });
+
+test('릴리스 파일 서버가 막히면 두 번째 주소(Pages)에서 업데이트 정보와 패치를 받고, 둘 다 안 되면 원래 오류를 낸다', async (t) => {
+  const root = await fs.mkdtemp(path.join(require('node:os').tmpdir(), 'updater-mirror-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const zip = patchZip();
+  const sha = createHash('sha256').update(zip).digest('hex');
+  const manifest = hash => JSON.stringify({ version: '0.4.0', electron: '45.2.3', file: 'school-calendar-patch-0.4.0.zip', sha256: hash, changes });
+  const mirror = 'https://pages.example.test/calendar/updates/update.json';
+  const pages = fakeFetch({ [mirror]: manifest(sha), 'https://pages.example.test/calendar/updates/school-calendar-patch-0.4.0.zip': zip });
+  // 원래 주소(github.com/…/releases)는 연결이 끊긴다.
+  const fetchImpl = async (url, options) => url.startsWith('https://example.test/') ? Promise.reject(new TypeError('fetch failed')) : pages(url, options);
+  const found = await updater.checkForUpdate({ manifestUrl, mirrors: [mirror], current: '0.3.0', electron: '45.2.3', fetchImpl });
+  assert.equal(found.status, 'available');
+  assert.equal(found.source, mirror);
+  const staging = await updater.downloadPatch({ manifestUrl: found.source, mirrors: [manifestUrl, mirror], update: found, stagingRoot: root, fetchImpl });
+  assert.equal(await fs.readFile(path.join(staging, 'files', 'runtime', 'resources', 'app', 'main.js'), 'utf8'), '// new main');
+  // 원래 주소에서 정보를 받았어도 패치가 막히면 두 번째 주소에서 받는다.
+  const halfBlocked = async (url, options) => url.endsWith('.zip') && url.startsWith('https://example.test/') ? Promise.reject(new TypeError('fetch failed'))
+    : url === manifestUrl ? fakeFetch({ [manifestUrl]: manifest(sha) })(url, options) : pages(url, options);
+  const fromRelease = await updater.checkForUpdate({ manifestUrl, mirrors: [mirror], current: '0.3.0', electron: '45.2.3', fetchImpl: halfBlocked });
+  assert.equal(fromRelease.source, manifestUrl);
+  await updater.downloadPatch({ manifestUrl: fromRelease.source, mirrors: [manifestUrl, mirror], update: fromRelease, stagingRoot: root, fetchImpl: halfBlocked });
+  // 둘 다 안 되면 원래 주소의 오류(여기서는 404)를 낸다.
+  await assert.rejects(updater.checkForUpdate({ manifestUrl, mirrors: [mirror], current: '0.3.0', fetchImpl: fakeFetch({}) }), error => error.status === 404);
+});
