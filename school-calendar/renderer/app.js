@@ -3822,28 +3822,36 @@ function renderUpdate() {
   renderFeedback();
   const update = state.snapshot.update || {};
   const status = update.status || 'idle';
-  const shown = update.enabled && ['available', 'full', 'downloading', 'installing'].includes(status);
+  // 연결 실패(unreachable)도 머리줄에 띄워 다른 방법을 알린다(12/1). 닫으면 다음 확인 결과가 바뀔 때까지 숨긴다.
+  const blocked = status === 'unreachable';
+  const shown = update.enabled && ['available', 'staged', 'full', 'downloading', 'installing', 'unreachable'].includes(status) &&
+    !(blocked && state.updateClosedAt === update.checkedAt);
   $('update-bar').hidden = !shown;
   $('update-check').hidden = !update.enabled;
   $('update-check').disabled = status === 'checking' || status === 'downloading' || status === 'installing';
   if (shown) {
-    $('update-title').textContent = `새 판 ${update.version}이 나왔습니다`;
+    $('update-title').textContent = blocked ? '새 판을 확인하지 못했습니다' : status === 'staged' ? `새 판 ${update.version}을 받아 두었습니다` : `새 판 ${update.version}이 나왔습니다`;
     const text = {
       available: update.error || '업데이트를 누르면 캘린더가 잠깐 꺼졌다 다시 켜집니다. 업무와 쪽지는 그대로 남습니다.',
       full: '이번 판은 바탕 프로그램이 바뀌어 전체 ZIP을 새로 받아야 합니다.',
       downloading: '새 판을 받고 있습니다…',
-      installing: '업데이트를 마치면 캘린더가 다시 켜집니다.'
+      installing: '업데이트를 마치면 캘린더가 다시 켜집니다.',
+      unreachable: update.error,
+      staged: '다음에 캘린더를 켤 때 새 판으로 바뀝니다. 지금 바꾸려면 다시 켜기를 누르세요. 업무와 쪽지는 그대로 남습니다.'
     }[status];
     $('update-status').textContent = text;
-    $('update-status').classList.toggle('error', status === 'available' && !!update.error);
-    $('update-apply').textContent = status === 'full' ? '받는 곳 열기' : status === 'downloading' ? '받는 중…' : status === 'installing' ? '다시 켜는 중…' : '업데이트';
+    $('update-status').classList.toggle('error', blocked || (status === 'available' && !!update.error));
+    $('update-notes').hidden = blocked;
+    $('update-retry').hidden = !blocked && !(status === 'available' && update.error);
+    $('update-close').hidden = !blocked;
+    $('update-apply').textContent = status === 'full' || blocked ? '받는 곳 열기' : status === 'staged' ? '지금 다시 켜기' : status === 'downloading' ? '받는 중…' : status === 'installing' ? '다시 켜는 중…' : '업데이트';
     $('update-apply').disabled = status === 'downloading' || status === 'installing';
   }
   if (state.updateChecking && status !== 'checking') {
     state.updateChecking = false;
     setMessage('update-check-status', status === 'latest' ? `지금 쓰는 ${state.snapshot.appVersion}판이 최신입니다.`
       : status === 'unavailable' ? '접근할 수 있는 업데이트가 없습니다. 새 ZIP은 배포한 곳에서 확인해 주세요.'
-      : status === 'failed' ? update.error : status === 'available' || status === 'full' ? `새 판 ${update.version}이 있습니다. 머리줄의 업데이트를 눌러 주세요.` : '', status === 'failed');
+      : status === 'failed' || status === 'unreachable' ? update.error : status === 'staged' ? `새 판 ${update.version}을 받아 두었습니다. 다음에 켤 때 바뀝니다.` : status === 'available' || status === 'full' ? `새 판 ${update.version}이 있습니다. 머리줄의 업데이트를 눌러 주세요.` : '', status === 'failed' || status === 'unreachable');
   }
   // 업데이트한 뒤 처음 켰을 때 한 번 보여 준다.
   if (state.snapshot.whatsNew && !state.whatsNewShown && !document.querySelector('dialog[open]')) {
@@ -3874,7 +3882,7 @@ function showChanges(heading, lead, changes, offerUpdate) {
 async function startUpdate() {
   const update = state.snapshot.update || {};
   try {
-    if (update.status === 'full') { await api.openUpdatePage(); return; }
+    if (update.status === 'full' || update.status === 'unreachable') { await api.openUpdatePage(); return; }
     if (state.dirty && !window.confirm('저장하지 않은 변경이 있습니다. 버리고 업데이트할까요?')) return;
     sync(await api.applyUpdate());
   } catch (error) {
@@ -3884,6 +3892,12 @@ async function startUpdate() {
 }
 
 $('update-apply').addEventListener('click', () => void startUpdate());
+$('update-retry').addEventListener('click', async () => {
+  $('update-status').textContent = '새 판을 다시 확인하고 있습니다.';
+  $('update-status').classList.remove('error');
+  try { sync(await api.checkUpdate()); } catch (error) { $('update-status').textContent = error.message; $('update-status').classList.add('error'); }
+});
+$('update-close').addEventListener('click', () => { state.updateClosedAt = (state.snapshot.update || {}).checkedAt || true; renderUpdate(); });
 $('shortcut-create').addEventListener('click', async () => {
   try {
     await api.createShortcut();
@@ -3910,7 +3924,7 @@ $('login-start').addEventListener('change', async () => {
 });
 $('update-notes').addEventListener('click', () => {
   const update = state.snapshot.update || {};
-  showChanges(`새 판 ${update.version}에서 바뀌는 점`, `지금 쓰는 판은 ${state.snapshot.appVersion}입니다.`, update.changes, update.status === 'available');
+  showChanges(`새 판 ${update.version}에서 바뀌는 점`, `지금 쓰는 판은 ${state.snapshot.appVersion}입니다.`, update.changes, ['available', 'staged'].includes(update.status));
 });
 $('changes-close').addEventListener('click', () => $('changes-dialog').close());
 $('changes-update').addEventListener('click', () => { $('changes-dialog').close(); void startUpdate(); });
@@ -5443,6 +5457,8 @@ function openNoteAi(mode) {
       input.value = String(file.index);
       input.dataset.name = file.name;
       input.disabled = !file.available;
+      // 저장된 첨부는 처음부터 프로젝트로 복사한다(12/1 사용자 "쪽지랑 관련 첨부가 새 채팅에 바로 연계"). 필요 없는 것만 끈다.
+      input.checked = !!file.available;
       label.append(input, element('span', null, file.name));
       if (!file.available) label.append(element('span', 'small-note', '저장 파일 없음'));
       return label;

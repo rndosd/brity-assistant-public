@@ -1524,3 +1524,7 @@ dialog h2 { font-size: 16px; padding-bottom: 6px; border-bottom: 2px solid var(-
 /* AI가 넣은 시간 표시(11/30 사용자 "간결하게 작게"): 시간 옆 작은 글자. 추천은 자세히 날짜 줄에 흐린 글로만. */
 .time-ai { display: inline-block; margin-inline-start: 4px; padding: 0 3px; border-radius: 3px; background: var(--hover); color: var(--ink-3); font-size: 10px; font-weight: 600; line-height: 14px; letter-spacing: .02em; vertical-align: 1px; }
 .time-suggest-hint { margin-inline-start: 8px; color: var(--ink-3); font-size: 12px; font-weight: 400; }
+
+/* 새 판 확인 실패 안내(12/1): 긴 안내는 한 줄을 다 쓰고, 닫기는 오른쪽 끝. */
+.update-bar #update-status { flex: 1 1 320px; min-width: 0; }
+.update-bar .update-close { margin-inline-start: auto; }

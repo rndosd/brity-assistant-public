@@ -52,7 +52,9 @@
       <strong id="update-title">새 판이 나왔습니다</strong>
       <span class="small-note" id="update-status" role="status"></span>
       <button type="button" class="button text-button small" id="update-notes">바뀐 점 보기</button>
+      <button type="button" class="button" id="update-retry" hidden>다시 확인</button>
       <button type="button" class="button primary" id="update-apply">업데이트</button>
+      <button type="button" class="button icon-button close update-close" id="update-close" aria-label="이 알림 닫기" title="닫기" hidden><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-close"></use></svg></button>
     </section>
     <div class="header-actions">
       <div class="feedback" id="feedback" hidden>
@@ -370,7 +372,7 @@
             </div>
             <fieldset class="mcp-files" id="project-files" hidden>
               <legend>복사할 첨부</legend>
-              <p class="small-note">체크하지 않은 첨부도 저장된 파일 위치를 AI에 알려 줍니다.</p>
+              <p class="small-note">저장된 첨부는 모두 프로젝트로 복사합니다. 필요 없는 것만 끄세요. 끈 첨부는 저장된 위치만 AI에 알려 줍니다.</p>
               <div id="project-attachments"></div>
             </fieldset>
             <div class="ai-actions"><button type="button" class="button primary" id="project-start">Codex 새 채팅 열기</button><button type="button" class="button" id="project-agent-guide" hidden>에이전트 설정 열기</button></div>
