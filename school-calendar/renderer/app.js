@@ -3056,12 +3056,13 @@ function markTaskOriginalsOpened(detail) {
   if (detail.batch) void markOpened('chat', detail.batch.id);
 }
 
-async function refreshDetail(reset = false) {
-  if (!state.selected) return;
+async function refreshDetail(reset = false, periodic = false) {
+  const editing = () => periodic && (state.dirty || state.editingDetails);
+  if (!state.selected || editing()) return;
   const request = ++state.detailToken;
   try {
     const detail = await api.detail(state.selected);
-    if (request === state.detailToken) {
+    if (request === state.detailToken && !editing()) {
       renderDetail(detail, reset);
       // 검토할 쪽지에서 날짜를 눌렀다면 바로 날짜 칸에 초점을 둔다.
       if (state.pendingDateEdit === detail.task.id) {
@@ -3074,7 +3075,7 @@ async function refreshDetail(reset = false) {
       }
     }
   } catch (error) {
-    if (request === state.detailToken) {
+    if (request === state.detailToken && !editing()) {
       state.readingSelection = false;
       setMessage('detail-message', error.message, true);
     }
@@ -3277,17 +3278,28 @@ function renderMessenger() {
   $('first-import-retry').textContent = `${name} 연결 다시 확인`;
 }
 
-function sync(snapshot) {
+function sync(snapshot, periodic = false) {
   // 새 대화방 후보가 생기면 한 번 알린다(처음 열 때와 되살린 후보는 알리지 않음).
   const seen = state.seenCandidates;
   const fresh = snapshot.tasks.filter(task => task.candidate && !seen?.has(task.id));
   state.seenCandidates = new Set([...(seen || []), ...snapshot.tasks.filter(task => task.candidate).map(task => task.id)]);
   if (seen && fresh.length) setTimeout(() => notice(`대화방 후보 ${fresh.length}개가 분류할 것에 들어왔습니다.`), 0);
-  const searchChanged = snapshot.searchRevision !== state.snapshot.searchRevision;
+  const previous = state.snapshot;
+  const searchChanged = snapshot.searchRevision !== previous.searchRevision;
   state.snapshot = snapshot;
   if (searchChanged && search.query) scheduleSearch();
   state.messenger = snapshot.messenger ?? state.messenger;
   state.demo = snapshot.demo ?? state.demo;
+  if (periodic) {
+    // Background inbox updates leave settings controls and unsaved task edits in place.
+    if (snapshot.chatRefreshFailed !== previous.chatRefreshFailed) renderChatCollection();
+    if (snapshot.rangePending !== previous.rangePending) renderRange();
+    if (state.selectedChat && state.chatLoaded && !state.forwardedDraft) renderChatOriginal(state.chatLoaded);
+    redraw();
+    if (!state.dirty && !state.editingDetails) void refreshDetail(false, true);
+    void loadMeal();
+    return;
+  }
   renderMessenger();
   $('automatic').disabled = !!state.demo || snapshot.aiProvider === 'none' || !!state.savingAutomatic || !!state.testingAi;
   $('automatic').checked = snapshot.automatic;
@@ -3537,6 +3549,10 @@ function renderAutoRefresh() {
     $(`auto-${kind}`).disabled = !!state.savingAuto;
   }
   renderNotesFetch();
+  renderChatCollection();
+}
+
+function renderChatCollection() {
   const collecting = !!state.chatCollecting;
   $('chats-collect-now').textContent = collecting ? '가져오는 중…' : '지금 가져오기';
   $('chats-collect-now').disabled = messengerBusy() || !!state.snapshot.demo || !state.snapshot.chatRooms?.length;
@@ -4533,9 +4549,14 @@ async function loadMeal() {
     $('meal-pop').replaceChildren(element('p', 'meal-pop-title', `${meal.kind === '중식' ? '오늘 급식' : meal.kind} · ${shortDate(today)}`), list,
       ...(meal.kcal ? [element('p', 'meal-kcal', meal.kcal)] : []), element('p', 'meal-source', `${school.name} · 나이스`));
   } catch {
-    // 못 받았으면 숨기고 10분 뒤 다음 새로 고침 때 다시 묻는다(30초마다 묻지 않게).
+    // 쪽지에 변동이 없어도 급식은 10분 뒤 다시 확인한다.
+    if (state.mealKey !== wanted) return;
     box.hidden = true;
-    setTimeout(() => { if (state.mealKey === wanted) state.mealKey = ''; }, 600_000);
+    setTimeout(() => {
+      if (state.mealKey !== wanted) return;
+      state.mealKey = '';
+      void loadMeal();
+    }, 600_000);
   }
 }
 $('downloads-open').addEventListener('click', async () => {
@@ -5226,6 +5247,7 @@ function cancelDetailEditor() {
   state.repeatFor = null;
   renderDetailEditor(task);
   refreshDraftState(task);
+  if (!state.dirty) void refreshDetail();
   $('detail-edit').focus();
 }
 

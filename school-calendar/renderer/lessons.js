@@ -1031,11 +1031,11 @@
     }
   }
   const originalRefresh = refreshDetail;
-  refreshDetail = async function refreshWorkOrLesson(reset) {
+  refreshDetail = async function refreshWorkOrLesson(reset, periodic) {
     if (isLesson(state.selected)) { renderLesson(); renderTour(); return; }
     panel.hidden = true;
     shown = null;
-    return originalRefresh(reset);
+    return originalRefresh(reset, periodic);
   };
   // 닫기 단추는 원래 closeDetail을 물고 있어서, 패널이 닫히는 것을 보고 수업 칸을 감춘다.
   new MutationObserver(() => {
