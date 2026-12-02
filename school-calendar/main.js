@@ -180,9 +180,9 @@ function snapshot() {
   return { ...saved, messenger, appVersion: app.getVersion(), shortcutAvailable: !!launcherPath && fs.existsSync(launcherPath), loginStart: loginStartState(), feedback: { available: feedback.feedbackAvailable(), info: feedbackInfo() }, google: googleCalendar.view(), update: { enabled: updatesEnabled, status: update.status, version: update.version ?? null, changes: update.changes ?? [], error: update.error ?? null, checkedAt: update.checkedAt ?? null }, whatsNew, rangeImport, demo: !!demo, factchatOffered: factchatOffered(), factchatGuideAvailable, agentGuideVideoAvailable, collector: { status: collector.status, managed: collector.managed, checkedAt: collectorCheckedAt, imported: lastImported, unverified: collector.unverified ?? 0, busyReason: collector.status === 'in-use' ? collector.busyReason ?? null : null, goeReason: ['ready', 'in-use'].includes(collector.status) ? null : collector.goeReason ?? null, brityReason: collector.status === 'in-use' ? null : collector.brityReason ?? null }, activity, collectorAvailable: !demo && !store.inboxOverride, chatRefreshFailed, chatCollection: selectedChatCollection(saved.chatRooms) };
 }
 
-function publish() {
+function publish(periodic = false) {
   if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) {
-    window.webContents.send('calendar:changed', snapshot());
+    window.webContents.send('calendar:changed', snapshot(), periodic === true);
   }
 }
 
@@ -389,20 +389,38 @@ async function autoRefine() {
   }
 }
 
-async function refresh(options) {
-  await store.refresh(options);
-  // 샘플도 data/chats의 가상 대화로 후보함을 보여 준다(브리티 수집은 하지 않음).
-  if (messenger.supportsChats) {
-    try {
-      await store.refreshChat();
-      chatRefreshFailed = false;
-    } catch {
-      chatRefreshFailed = true;
+let refreshRun;
+let refreshDay = new Date().toDateString();
+function refresh(options, periodic = false) {
+  // A slow tick may still be running when the next timer fires. Manual requests keep their own options.
+  if (periodic && (refreshRun || closing)) return refreshRun;
+  const run = (refreshRun || Promise.resolve()).catch(() => {}).then(async () => {
+    const notesChanged = await store.refresh(periodic ? { periodic: true } : options);
+    const batches = store.chatBatches;
+    const tasks = store.tasks;
+    const wasFailed = chatRefreshFailed;
+    // 브리티의 저장된 대화는 새 쪽지가 없을 때도 확인한다. 샘플도 같은 경로를 쓴다.
+    if (messenger.supportsChats) {
+      try {
+        await store.refreshChat();
+        chatRefreshFailed = false;
+      } catch {
+        chatRefreshFailed = true;
+      }
     }
-  }
-  publish();
-  void autoRefine();
-  return snapshot();
+    const day = new Date().toDateString();
+    if (!periodic || notesChanged || tasks !== store.tasks || batches !== store.chatBatches ||
+        wasFailed !== chatRefreshFailed || refreshDay !== day) {
+      publish(periodic);
+    }
+    refreshDay = day;
+    void autoRefine();
+    if (!periodic) return snapshot();
+  });
+  refreshRun = run;
+  const clear = () => { if (refreshRun === run) refreshRun = null; };
+  run.then(clear, clear);
+  return run;
 }
 
 // 쪽지 가져오기(2단계). 자동 갱신 주기·"쪽지 가져오기" 버튼·알림 클릭에서 부른다.
@@ -1715,7 +1733,7 @@ if (!app.requestSingleInstanceLock()) {
     }
     // 30초마다 수집기 폴더의 파일만 다시 읽는다(브리티는 건드리지 않음).
     refreshInterval = setInterval(() => {
-      void ready.then(() => refresh()).catch(() => {});
+      void ready.then(() => refresh(undefined, true)).catch(() => {});
     }, 30_000);
   });
   app.on('window-all-closed', () => app.quit());
@@ -1730,7 +1748,7 @@ if (!app.requestSingleInstanceLock()) {
     clearInterval(chatTimer);
     clearTimeout(retryTimer);
     lifetime.abort();
-    const pending = [collectorRun, messengerNoteRun, chatRun, ...noteWork.pending(), store.fileMonitor && store.stopFileTracking()].filter(Boolean);
+    const pending = [refreshRun, collectorRun, messengerNoteRun, chatRun, ...noteWork.pending(), store.fileMonitor && store.stopFileTracking()].filter(Boolean);
     if (pending.length) {
       event.preventDefault();
       void Promise.allSettled(pending).then(() => app.quit());

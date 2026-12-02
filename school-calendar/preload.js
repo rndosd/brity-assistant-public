@@ -135,7 +135,7 @@ contextBridge.exposeInMainWorld('calendar', {
   openLink: url => invoke('calendar:open-link', String(url ?? '')),
   copyText: text => invoke('calendar:copy-text', String(text ?? '')),
   onChange: callback => {
-    const listener = (_event, snapshot) => callback(snapshot);
+    const listener = (_event, snapshot, periodic) => callback(snapshot, periodic === true);
     ipcRenderer.on('calendar:changed', listener);
     return () => ipcRenderer.removeListener('calendar:changed', listener);
   }

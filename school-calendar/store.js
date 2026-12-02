@@ -563,6 +563,7 @@ class CalendarStore {
     this.chatBatches = new Map();
     this.messageViews = new Set();
     this.notes = new Map();
+    this.noteFiles = new Map();
     this.searchRevision = 0;
     this.searchItems = null;
     this.refining = new Set();
@@ -573,6 +574,7 @@ class CalendarStore {
   }
 
   async init() {
+    this.noteFiles.clear();
     this.invalidateSearch();
     await fs.mkdir(this.dataDir, { recursive: true });
     try {
@@ -1296,7 +1298,7 @@ class CalendarStore {
         chatProgress.set(roomKey, { ...batch.progress, batchEnds: [...ends, batch.progress.count] });
         advanced = true;
       }
-      this.chatBatches = chatBatches;
+      if (!isDeepStrictEqual(this.chatBatches, chatBatches)) this.chatBatches = chatBatches;
       if (advanced) await this.commit(tasks, chatProgress);
       if (failedRooms.size) throw failedRooms.values().next().value;
     });
@@ -1350,18 +1352,26 @@ class CalendarStore {
   }
 
   // classifyFrom: "쪽지 가져오기" 버튼을 누른 때(ms). 그 뒤에 생긴 쪽지는 자동 분류가 꺼져 있어도 분류 대상으로 둔다.
-  refresh({ classifyFrom = null } = {}) {
+  refresh({ classifyFrom = null, periodic = false } = {}) {
     return this.serialize(async () => {
       const notesDir = path.join(this.inboxDir, 'notes');
-      let files;
+      let files, realNotesDir;
       const started = Date.now();
+      const finish = (status, pending, changed = false) => {
+        const inboxChanged = this.inbox.status !== status || this.inbox.pending !== pending;
+        this.inbox = { status, pending };
+        return periodic ? changed || inboxChanged : this.snapshot();
+      };
       try {
-        await realDescendant(this.inboxDir, notesDir, 'directory');
-        files = await fs.readdir(notesDir, { withFileTypes: true });
+        ({ real: realNotesDir } = await realDescendant(this.inboxDir, notesDir, 'directory'));
+        files = (await fs.readdir(realNotesDir, { withFileTypes: true })).filter(file =>
+          file.isFile() && file.name.endsWith('.json') && NOTE_ID.test(file.name.slice(0, -5)));
       } catch {
-        this.inbox = { status: 'unavailable', pending: 0 };
-        return this.snapshot();
+        this.noteFiles.clear();
+        return finish('unavailable', 0);
       }
+      const previousFiles = realNotesDir === this.noteFilesDir ? this.noteFiles : new Map();
+      const noteFiles = new Map();
       const sameInbox = this.settings.baselineInbox === this.inboxDir;
       const baselineAt = sameInbox && Number.isFinite(this.settings.baselineAt) ? this.settings.baselineAt : null;
       const notes = new Map();
@@ -1369,59 +1379,76 @@ class CalendarStore {
       const recovered = new Map();
       const added = [];
       let pending = 0;
-      for (const file of files) {
-        if (!file.isFile() || !file.name.endsWith('.json')) continue;
-        const id = file.name.slice(0, -5);
-        if (!NOTE_ID.test(id)) continue;
-        try {
-          const location = await realDescendant(notesDir, path.join(notesDir, file.name), 'file');
-          const raw = await readJson(location.real);
-          if (raw?.id !== id || typeof raw.title !== 'string' || typeof raw.body !== 'string') throw new Error('Invalid note');
-          const attachments = readAttachments(raw);
-          const note = {
-            id, title: raw.title, sender: string(raw.sender), datetime: string(raw.datetime),
-            body: raw.body, verified: typeof raw.verified === 'boolean' ? raw.verified : null, attachments,
-            ...(raw.placeholder === true && { readAttempts: Number(raw.readAttempts) || 0, observedHeader: string(raw.observedHeader) }),
-            recipients: string(raw.recipients),
-            ...(raw.source === 'goe' && { goeAttachments: readGoeAttachments(raw, attachments) })
-          };
-          notes.set(id, note);
-          const existing = byNote.get(id);
-          if (!existing || existing.awaitingNoteBody && note.verified === true) {
-            const title = raw.title.replace(/[\u0000-\u001f]+/g, ' ').trim().slice(0, 180) || '제목 없는 쪽지';
-            // 기간을 정해 불러온 지난 쪽지(3단계): 바로 분류하지 않고 건수를 보여 준 뒤 묻는다. 첨부도 복사하지 않는다.
-            const ranged = raw.imported === 'range';
-            const requested = !ranged && Number.isFinite(classifyFrom) && this.aiProvider !== 'none' && location.stat.birthtimeMs >= classifyFrom;
-            const autoPending = !ranged && (requested || (this.settings.automatic === true && baselineAt !== null && location.stat.birthtimeMs >= baselineAt));
-            const task = existing ? { ...existing } : newTask(id, title, [], autoPending);
-            if (existing) {
-              delete task.awaitingNoteBody;
-              if (task.revision === 0) {
-                task.title = title;
-                task.type = '할 일';
-                task.referenceSeen = false;
+      // Read timestamps even when the directory entries did not change. Writes in place do not update the directory.
+      // Bound concurrent metadata requests so the scan does not flood the filesystem queue.
+      for (let offset = 0; offset < files.length; offset += 64) {
+        const batch = files.slice(offset, offset + 64);
+        const metadata = await Promise.all(batch.map(file =>
+          fs.lstat(path.join(realNotesDir, file.name), { bigint: true }).catch(() => null)));
+        for (const [index, file] of batch.entries()) {
+          const id = file.name.slice(0, -5);
+          try {
+            const stat = metadata[index];
+            if (!stat?.isFile()) throw new Error('Invalid note file');
+            const stamp = [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs, stat.birthtimeNs];
+            let entry = periodic ? previousFiles.get(id) : null;
+            if (!entry || stamp.some((value, i) => value !== entry.stamp[i])) {
+              const location = await realDescendant(notesDir, path.join(notesDir, file.name), 'file');
+              const raw = await readJson(location.real);
+              if (raw?.id !== id || typeof raw.title !== 'string' || typeof raw.body !== 'string') throw new Error('Invalid note');
+              const attachments = readAttachments(raw);
+              const note = {
+                id, title: raw.title, sender: string(raw.sender), datetime: string(raw.datetime),
+                body: raw.body, verified: typeof raw.verified === 'boolean' ? raw.verified : null, attachments,
+                ...(raw.placeholder === true && { readAttempts: Number(raw.readAttempts) || 0, observedHeader: string(raw.observedHeader) }),
+                recipients: string(raw.recipients),
+                ...(raw.source === 'goe' && { goeAttachments: readGoeAttachments(raw, attachments) })
+              };
+              const previous = this.notes.get(id);
+              entry = { stamp, note: isDeepStrictEqual(previous, note) ? previous : note,
+                imported: raw.imported, placeholder: raw.placeholder === true };
+            }
+            const { note, imported, placeholder } = entry;
+            const existing = byNote.get(id);
+            notes.set(id, note);
+            if (!existing || existing.awaitingNoteBody && note.verified === true) {
+              const title = note.title.replace(/[\u0000-\u001f]+/g, ' ').trim().slice(0, 180) || '제목 없는 쪽지';
+              // 기간을 정해 불러온 지난 쪽지(3단계): 바로 분류하지 않고 건수를 보여 준 뒤 묻는다. 첨부도 복사하지 않는다.
+              const ranged = imported === 'range';
+              const requested = !ranged && Number.isFinite(classifyFrom) && this.aiProvider !== 'none' && Number(stat.birthtimeNs / 1000000n) >= classifyFrom;
+              const autoPending = !ranged && (requested || (this.settings.automatic === true && baselineAt !== null && Number(stat.birthtimeNs / 1000000n) >= baselineAt));
+              const task = existing ? { ...existing } : newTask(id, title, [], autoPending);
+              if (existing) {
+                delete task.awaitingNoteBody;
+                if (task.revision === 0) {
+                  task.title = title;
+                  task.type = '할 일';
+                  task.referenceSeen = false;
+                }
+                if (ranged) task.autoPending = false;
+              } else if (placeholder) {
+                task.awaitingNoteBody = true;
+                task.type = '알아 둘 것';
               }
-              if (ranged) task.autoPending = false;
-            } else if (raw.placeholder === true) {
-              task.awaitingNoteBody = true;
-              task.type = '알아 둘 것';
+              if (ranged && !task.rangeImported) task.rangeImported = { day: localDay(new Date()) };
+              if (!ranged && this.downloadsDir && note.verified === true && Number(stat.mtimeNs / 1000000n) >= this.settings.downloadsStartedAt) {
+                const downloads = await this.copyDownloads(note);
+                if (downloads.length) task.downloadedAttachments = downloads;
+              }
+              if (existing) recovered.set(task.id, task);
+              else added.push(task);
+            } else if (placeholder && (!existing.awaitingNoteBody || existing.revision === 0 && existing.type === '할 일')) {
+              // Older installations may already have a task for this placeholder.
+              recovered.set(existing.id, { ...existing, awaitingNoteBody: true, type: existing.revision === 0 ? '알아 둘 것' : existing.type });
             }
-            if (ranged && !task.rangeImported) task.rangeImported = { day: localDay(new Date()) };
-            if (!ranged && this.downloadsDir && note.verified === true && location.stat.mtimeMs >= this.settings.downloadsStartedAt) {
-              const downloads = await this.copyDownloads(note);
-              if (downloads.length) task.downloadedAttachments = downloads;
-            }
-            if (existing) recovered.set(task.id, task);
-            else added.push(task);
-          } else if (raw.placeholder === true && (!existing.awaitingNoteBody || existing.revision === 0 && existing.type === '할 일')) {
-            // Older installations may already have a task for this placeholder.
-            recovered.set(existing.id, { ...existing, awaitingNoteBody: true, type: existing.revision === 0 ? '알아 둘 것' : existing.type });
+            noteFiles.set(id, entry);
+          } catch {
+            pending++;
           }
-        } catch {
-          pending++;
         }
       }
-      if (added.length || recovered.size || (!sameInbox && this.tasks.some(task => task.autoPending))) {
+      const tasksChanged = added.length > 0 || recovered.size > 0 || (!sameInbox && this.tasks.some(task => task.autoPending));
+      if (tasksChanged) {
         const existing = this.tasks.map(original => {
           const task = recovered.get(original.id) ?? original;
           return !sameInbox && task.autoPending ? { ...task, autoPending: false } : task;
@@ -1440,9 +1467,11 @@ class CalendarStore {
           note.body !== old.body || note.attachments.length !== old.attachments.length ||
           note.attachments.some((item, i) => item.name !== old.attachments[i].name);
       })) this.invalidateSearch();
+      const notesChanged = notes.size !== this.notes.size || [...notes.values()].some(note => this.notes.get(note.id) !== note);
       this.notes = notes;
-      this.inbox = { status: 'ready', pending };
-      return this.snapshot();
+      this.noteFilesDir = realNotesDir;
+      this.noteFiles = noteFiles;
+      return finish('ready', pending, notesChanged || tasksChanged);
     });
   }
 
