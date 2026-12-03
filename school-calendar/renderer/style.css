@@ -1227,8 +1227,9 @@ dialog h2 { font-size: 16px; padding-bottom: 6px; border-bottom: 2px solid var(-
 }
 .lesson-empty { flex: none; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 6px; padding: 8px 10px; border: 1px dashed var(--ink-3); border-radius: 6px; color: var(--ink-2, var(--ink)); }
 .lesson-month .day-plus { display: none; }
-.lesson-month .day-items { gap: 0; }
-#month.lesson-month .item { line-height: 1.15; padding-top: 0; padding-bottom: 0; padding-left: 5px; min-height: 0;
+
+.lesson-month .day-items { gap: 0; container-type: size; }
+#month.lesson-month .item { font-size: clamp(10px, 100cqh / var(--lesson-rows, 6) / 1.22, 14px); line-height: 1.2; padding-top: 0; padding-bottom: 0; padding-left: 5px; min-height: 0;
   border-left: 3px solid var(--subject); border-radius: 0; }
 #month.lesson-month .item .disc { display: none; }
 

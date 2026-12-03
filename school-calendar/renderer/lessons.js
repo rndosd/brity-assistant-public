@@ -280,6 +280,7 @@
     try { originalMonth(); } finally { state.snapshot = work; fitWeeks.checked = fit; }
     const table = savedSchedule();
     const { term } = plan();
+    let rows = 1;
     for (const day of month.children) {
       const hit = day.querySelector('.day-hit');
       const items = day.querySelector('.day-items');
@@ -287,8 +288,10 @@
       const dateKey = hit.dataset.focusKey.slice(5);
       const lessons = L.lessonsOn(dateKey, table, term, dayOptions());
       items.replaceChildren(...lessons.map(({ period, cell, changed }) => lessonItem(dateKey, period, cell, changed)));
+      rows = Math.max(rows, lessons.length);
       hit.setAttribute('aria-label', `${dateLabel.format(fromKey(dateKey))}${lessons.length ? ` · 수업 ${lessons.length}개` : ''} · 누르면 이 주를 크게`);
     }
+    month.style.setProperty('--lesson-rows', String(rows)); // 과목 글자 크기 계산(style.css)
     renderZoom();
   };
 
