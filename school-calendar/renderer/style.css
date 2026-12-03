@@ -1234,8 +1234,10 @@ dialog h2 { font-size: 16px; padding-bottom: 6px; border-bottom: 2px solid var(-
 }
 .lesson-empty { flex: none; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 6px; padding: 8px 10px; border: 1px dashed var(--ink-3); border-radius: 6px; color: var(--ink-2, var(--ink)); }
 .lesson-month .day-plus { display: none; }
-.lesson-month .day-items { gap: 0; }
-#month.lesson-month .item { line-height: 1.15; padding-top: 0; padding-bottom: 0; padding-left: 5px; min-height: 0;
+/* 과목 글자는 칸 높이에 맞춰 최대 14px(12/3 사용자 "과목 글자 크기가 좀 작은듯"). 그달 가장 많은 교시 수(--lesson-rows)가
+   칸에 들어가게 정하고, 작은 창에서는 겹치지 않게 10px까지 줄인다. */
+.lesson-month .day-items { gap: 0; container-type: size; }
+#month.lesson-month .item { font-size: clamp(10px, 100cqh / var(--lesson-rows, 6) / 1.22, 14px); line-height: 1.2; padding-top: 0; padding-bottom: 0; padding-left: 5px; min-height: 0;
   border-left: 3px solid var(--subject); border-radius: 0; }
 #month.lesson-month .item .disc { display: none; }
 /* 그날만 바꾼 수업: 과목 색을 옅게 깔고 굵게. 메모·자료가 있으면 과목 뒤에 작은 점(11/26 점검). */
