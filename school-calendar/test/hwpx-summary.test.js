@@ -137,6 +137,16 @@ test('날짜와 부분 근거가 함께 나온 유일한 첨부 표 행으로 �
   assert.ok(result.items.slice(2).every(item => item.detail === '날짜 확인 필요'));
 });
 
+test('풀어 쓴 표 행도 날짜와 부분 근거가 함께 있으면 행 전체를 근거로 쓴다', async () => {
+  const row = '- 주 16 · 기간 12.7-12.11 — 목 3: 체(4-2); 비고: 12.10 공개수업';
+  const result = await summarizeHwpx({
+    text: ['[표] 가상 전담 시간표', '- 주 15 · 기간 11.30-12.4 — 목 3: 체(4-2)', row].join('\n'),
+    note: { datetime: '2026-12-04 09:00' }, provider: 'codex',
+    requestCodex: async () => ({ summary: '전담 시간표', items: [field('공개수업', '비고: 12.10 공개수업', { dateText: '12.10' })] })
+  });
+  assert.equal(result.items[0].evidence, row);
+});
+
 test('신청과 교육의 일자·시각 목록과 상대 기한은 그대로 표시한다', async () => {
   const schedule = [
     '신청 기간: 2026. 11. 26.(목) 20:00 ~ 12. 2.(수) 20:00',

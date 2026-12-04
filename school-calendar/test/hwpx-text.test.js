@@ -81,6 +81,42 @@ test('nested cells, split runs, and document numerals remain associated', async 
   assert.match(text, /^다음 달\n\n\| 일정 안내 <br> .*일정 ①.*12\/9.*준비물 \| 담임 \|/);
 });
 
+// 합친 머리 칸(12/4 체육전담 시간표에서 AI가 '체(4-2)'의 요일·교시를 못 맞춘 일)을 가상 표로 재현한다.
+const spanCell = (row, col, text, { rows = 1, cols = 1 } = {}) => `<hp:tc><hp:subList>${p(text)}</hp:subList><hp:cellAddr colAddr='${col}' rowAddr='${row}'/><hp:cellSpan colSpan='${cols}' rowSpan='${rows}'/></hp:tc>`;
+const tableOf = rows => `<hp:tbl>${rows.map(cells => `<hp:tr>${cells.join('')}</hp:tr>`).join('')}</hp:tbl>`;
+
+test('merged timetable headers become labelled rows, joining one-letter holidays across periods', async t => {
+  const table = tableOf([
+    [spanCell(0, 0, '가상 전담 시간표', { cols: 7 })],
+    [spanCell(1, 0, '주', { rows: 2 }), spanCell(1, 1, '기 간', { rows: 2 }), spanCell(1, 2, '월', { cols: 2 }), spanCell(1, 4, '화', { cols: 2 }), spanCell(1, 6, '비고', { rows: 2 })],
+    [spanCell(2, 2, '1'), spanCell(2, 3, '2'), spanCell(2, 4, '1'), spanCell(2, 5, '2')],
+    [spanCell(3, 0, '1'), spanCell(3, 1, '8.24-8.28'), spanCell(3, 3, '체(4-2)')],
+    [spanCell(4, 0, '2'), spanCell(4, 1, '9.21-9.25'), spanCell(4, 2, '추'), spanCell(4, 3, '석'), spanCell(4, 5, '체(4-2)'), spanCell(4, 6, '9.21 추석')],
+    [spanCell(5, 0, '3'), spanCell(5, 1, '9.28-10.2')],
+  ]);
+  const file = await writeFixture(t, [{ name: 'Contents/section0.xml', text: section(table) }]);
+  assert.equal(await readHwpxText(file), [
+    '[표] 가상 전담 시간표',
+    '- 주 1 · 기간 8.24-8.28 — 월 2: 체(4-2)',
+    '- 주 2 · 기간 9.21-9.25 — 월 1~2: 추석; 화 2: 체(4-2); 비고: 9.21 추석',
+  ].join('\n'));
+});
+
+test('separate one-letter values under different headers stay apart, and long headers get a legend', async t => {
+  const long = '희망 일시(날짜, 운영시간) 블록타임으로 신청';
+  const table = tableOf([
+    [spanCell(0, 0, '연번', { rows: 2 }), spanCell(0, 1, '구분', { rows: 2 }), spanCell(0, 2, '현황', { cols: 3 }), spanCell(0, 5, long, { rows: 2 })],
+    [spanCell(1, 2, '규모'), spanCell(1, 3, '지정'), spanCell(1, 4, '지원')],
+    [spanCell(2, 0, '1'), spanCell(2, 1, '가상 학교'), spanCell(2, 2, '22교'), spanCell(2, 3, '도'), spanCell(2, 4, '도'), spanCell(2, 5, '12.1.(화)')],
+    [spanCell(3, 0, '2'), spanCell(3, 1, '다른 학교'), spanCell(3, 2, '75교'), spanCell(3, 3, '도'), spanCell(3, 4, '시')],
+  ]);
+  const file = await writeFixture(t, [{ name: 'Contents/section0.xml', text: section(table) }]);
+  const lines = (await readHwpxText(file)).split('\n');
+  assert.equal(lines[1], `칸 이름: 희망 일시(날짜, 운영… = ${long}`);
+  assert.equal(lines[2], '- 연번 1 · 구분 가상 학교 — 현황 규모: 22교; 현황 지정: 도; 현황 지원: 도; 희망 일시(날짜, 운영…: 12.1.(화)');
+  assert.equal(lines[3], '- 연번 2 · 구분 다른 학교 — 현황 규모: 75교; 현황 지정: 도; 현황 지원: 시');
+});
+
 test('image-only HWPX provides a route to read its content', async t => {
   const file = await writeFixture(t, [{ name: 'Contents/section0.xml', text: section('<hp:p><hp:run><hp:pic/></hp:run></hp:p>') }]);
   await assert.rejects(readHwpxText(file), /그림만.*원문을 확인/);
