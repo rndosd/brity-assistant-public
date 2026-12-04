@@ -249,6 +249,43 @@ function clean(value, limit) {
   return text.length <= limit ? text : '';
 }
 
+// 표에서 '이름', '성명', '학생명' 칸의 값을 모은다. 풀어 쓴 표 행(hwpx-text의 flatTable)과 마크다운 표를 둘 다 본다.
+// 글 속 이름을 짐작해 찾지는 않는다(틀리게 가리는 일이 많아짐).
+const NAME_HEAD = /(?:이름|성명|성 명|학생명|아동명)$/u;
+const PARTICLES = '이랑|이가|이는|이를|이의|이와|이도|에게|한테|이|가|은|는|을|를|의|와|과|도|랑';
+const NAME_VALUE =/^\p{Script=Hangul}[\p{Script=Hangul}0○OＯ*]{1,4}$/u;
+function tableNames(text) {
+  const names = new Set();
+  const add = (head, value) => {
+    const name = value.trim();
+    if (NAME_HEAD.test(head.trim()) && NAME_VALUE.test(name)) names.add(name);
+  };
+  const cells = line => line.trim().slice(1, -1).split(/(?<!\\)\|/u).map(cell => cell.replace(/^\s*\[[^\]]*\]\s*/u, '').trim());
+  const lines = text.split(/\r?\n/u);
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index].trim();
+    const divider = line.indexOf(' — ');
+    if (line.startsWith('- ') && divider > 0) {
+      for (const head of line.slice(2, divider).split(' · ')) {
+        const match = /^(.+?)\s+(\S+)$/u.exec(head);
+        if (match) add(match[1], match[2]);
+      }
+      for (const entry of line.slice(divider + 3).split('; ')) {
+        const at = entry.lastIndexOf(': ');
+        if (at > 0) add(entry.slice(0, at), entry.slice(at + 2));
+      }
+    } else if (line.startsWith('|') && /^\|\s*---/u.test(lines[index + 1]?.trim() ?? '')) {
+      const header = cells(line);
+      const columns = header.flatMap((head, column) => NAME_HEAD.test(head) ? [column] : []);
+      for (let row = index + 2; columns.length && row < lines.length && lines[row].trim().startsWith('|'); row++) {
+        const values = cells(lines[row]);
+        for (const column of columns) add(header[column], values[column] ?? '');
+      }
+    }
+  }
+  return names;
+}
+
 async function summarizeHwpx({ text, note, provider, requestApi: callApi = requestApi, requestCodex: callCodex = requestCodex,
   requestClaude: callClaude = requestClaude, ...options }) {
   const attachment = clean(text, ATTACHMENT_LIMIT);
@@ -272,7 +309,20 @@ async function summarizeHwpx({ text, note, provider, requestApi: callApi = reque
     originals.set(token, { value, label });
     return token;
   });
-  const sources = { note: mask(raw.note), attachment: mask(raw.attachment) };
+  // 첨부 표의 이름·성명 칸 값은 사람마다 다른 번호로 가리고, 결과에서 다시 이름으로 되돌린다(12/4 사용자 "넣어 주세요").
+  let personCount = 0;
+  const people = [...tableNames(raw.attachment)].sort(([a], [b]) => b.length - a.length).map(name => {
+    const label = `[이름 ${++personCount}]`;
+    const token = `⟦${label.slice(1, -1)}_${nonce}_${originals.size + 1}⟧`;
+    originals.set(token, { value: name, label });
+    // 두 글자 이름(하늘)은 다른 낱말(하늘색) 속에서는 가리지 않는다. 뒤에 조사만 붙은 꼴은 가린다.
+    const short = [...name].length < 3;
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const pattern = new RegExp(short ? `(?<!\\p{Script=Hangul})${escaped}(?=$|\\P{Script=Hangul}|(?:${PARTICLES})(?:$|\\P{Script=Hangul}))` : escaped, 'gu');
+    return [pattern, token];
+  });
+  const hideNames = value => people.reduce((text, [pattern, token]) => text.replace(pattern, token), value);
+  const sources = { note: mask(hideNames(raw.note)), attachment: mask(hideNames(raw.attachment)) };
   const received = /^\d{4}-\d{2}-\d{2}/u.exec(note?.datetime || '')?.[0] || '';
   const prompt = attachment.length >= LONG_ATTACHMENT_THRESHOLD ? instructions + '\n' + longAttachmentInstructions : instructions;
   const input = prompt + '\n\n' + JSON.stringify({ received, ...sources });
@@ -285,7 +335,7 @@ async function summarizeHwpx({ text, note, provider, requestApi: callApi = reque
   function restore(value, evidence = false) {
     // 한 가림 값에 앞에서 가린 값이 들어 있을 수 있어 역순으로 원문을 되돌린다.
     for (const [token, { value: original, label }] of Array.from(originals).reverse()) {
-      const person = /^\[(?:나|동명이인|(?:상대|학생|대상) \d+)\]$/u.test(label);
+      const person = /^\[(?:나|동명이인|(?:상대|학생|대상|이름) \d+)\]$/u.test(label);
       value = value.replaceAll(token, () => evidence || person ? original : label);
     }
     return value.replace(MASK, '[원문 확인]');

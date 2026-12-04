@@ -147,6 +147,37 @@ test('풀어 쓴 표 행도 날짜와 부분 근거가 함께 있으면 행 전�
   assert.equal(result.items[0].evidence, row);
 });
 
+test('첨부 표의 이름·성명 칸 값은 사람마다 다른 번호로 가려 보내고 결과에서 되돌린다', async () => {
+  const text = [
+    '[표] 가상 관리 대장',
+    '- 학년 4학년 · 반 4-2 — 이름: 김가상; 검사 결과: 주의',
+    '- 학년 4학년 · 반 4-2 — 이름: 이0중; 멘토 성명: 박선생',
+    '',
+    '| 번호 | 학생 성명 | 비고 |',
+    '| --- | --- | --- |',
+    '| 1 | 최예시 | 12.10 상담 |',
+    '| 2 | 하늘 | |',
+    '',
+    '하늘색 종이에 적어 12.10까지 냅니다.'
+  ].join('\n');
+  let sent;
+  const result = await summarizeHwpx({
+    text, note: { title: '가상 쪽지', body: '김가상 학생 상담을 챙겨 주세요.', datetime: '2026-12-04 09:00' }, provider: 'codex',
+    requestCodex: async input => {
+      sent = parsed(input);
+      const token = /⟦이름 \d+_[0-9a-f]+_\d+⟧/u.exec(sent.attachment.split('\n').find(line => line.includes('| 1 |')))[0];
+      return { summary: '상담 일정', items: [field(`${token} 상담`, `| 1 | ${token} | 12.10 상담 |`, { dateText: '12.10' })] };
+    }
+  });
+  for (const name of ['김가상', '이0중', '박선생', '최예시']) {
+    assert.ok(!sent.attachment.includes(name) && !sent.note.includes(name), name);
+  }
+  assert.match(sent.attachment, /하늘색 종이/u, '두 글자 이름은 다른 낱말 속에서는 가리지 않는다');
+  assert.ok(!/\| 하늘 \|/u.test(sent.attachment));
+  assert.equal(result.items[0].title, '최예시 상담');
+  assert.equal(result.items[0].evidence, '| 1 | 최예시 | 12.10 상담 |');
+});
+
 test('신청과 교육의 일자·시각 목록과 상대 기한은 그대로 표시한다', async () => {
   const schedule = [
     '신청 기간: 2026. 11. 26.(목) 20:00 ~ 12. 2.(수) 20:00',
