@@ -59,8 +59,10 @@ function expandTableEvidence(attachment, evidence, dateText) {
   if (!evidence || !dateText) return evidence;
   const quote = compact(evidence);
   const date = compact(dateText);
+  // 마크다운 표 행과, 합친 머리 칸을 풀어 쓴 표 행("- 주 16 · 기간 … — 목 3: …")을 같이 본다.
   const rows = attachment.split(/\r?\n/u).map(line => line.trim()).filter(line =>
-    line.startsWith('|') && line.endsWith('|') && compact(line).includes(quote) && compact(line).includes(date));
+    ((line.startsWith('|') && line.endsWith('|')) || (line.startsWith('- ') && line.includes(' — '))) &&
+    compact(line).includes(quote) && compact(line).includes(date));
   return rows.length === 1 && rows[0].length <= 500 ? rows[0] : evidence;
 }
 
