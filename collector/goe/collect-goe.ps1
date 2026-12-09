@@ -277,9 +277,8 @@ function Await($op, $type) { $t = $asTask.MakeGenericMethod($type).Invoke($null,
 
 function Get-Rect($h) { $r = New-Object GoeWin.W+R; [void][GoeWin.W]::GetWindowRect([IntPtr]$h, [ref]$r); $r }
 
-# Capture a window (works behind other windows, not when minimized), returns @{ bmp; lines }
-# lines: x,y in 1x window pixels, t = text. Scale 3 makes small Korean text readable.
-function Read-Window($h, [int]$k = 3) {
+# Capture a window behind other windows, without reading its text.
+function Get-WindowBitmap($h) {
     $r = Get-Rect $h; $w = $r.Rt - $r.L; $hh = $r.B - $r.T
     $bmp = New-Object System.Drawing.Bitmap $w, $hh
     try {
@@ -288,7 +287,19 @@ function Read-Window($h, [int]$k = 3) {
             $dc = $g.GetHdc()
             try { [void][GoeWin.W]::PrintWindow([IntPtr]$h, $dc, 2) } finally { $g.ReleaseHdc($dc) }
         } finally { $g.Dispose() }
-        $view = Read-OcrRegion $bmp ([Drawing.Rectangle]::new(0, 0, $w, $hh)) $k
+        return $bmp
+    } catch { $bmp.Dispose(); throw }
+}
+
+# Lines use window pixels. Scale 3 makes small Korean text readable.
+function Read-Window($windowHandle, [int]$k = 3, [switch]$RequireInbox) {
+    $bmp = Get-WindowBitmap $windowHandle
+    try {
+        if ($RequireInbox -and (Get-GoeVisualFolder $bmp) -ne 'inbox') {
+            $bmp.Dispose()
+            return
+        }
+        $view = Read-OcrRegion $bmp ([Drawing.Rectangle]::new(0, 0, $bmp.Width, $bmp.Height)) $k
         $lines = @($view.result.Lines | ForEach-Object {
             $b = @($_.Words)[0].BoundingRect
             [pscustomobject]@{ x = [int]($b.X / $view.scaleX); y = [int]($b.Y / $view.scaleY); t = $_.Text } } | Sort-Object y, x)
@@ -492,6 +503,15 @@ function Avg-Bright($bmp, $x0, $x1, $y0, $y1) {
     for ($x = $x0; $x -lt $x1; $x += 2) { for ($y = $y0; $y -lt $y1; $y += 2) {
         if ($x -ge 0 -and $y -ge 0 -and $x -lt $bmp.Width -and $y -lt $bmp.Height) { $c = $bmp.GetPixel($x, $y); $s += $c.R + $c.G + $c.B; $n++ } } }
     if ($n) { $s / $n }
+}
+
+function Get-GoeVisualFolder($Bmp) {
+    $origin = Get-Rect $main
+    $left = Get-Rect $H[$L.inboxButton]
+    $right = Get-Rect $H[$L.sentButton]
+    $inbox = Avg-Bright $Bmp ($left.L - $origin.L + 5) ($left.Rt - $origin.L - 5) ($left.T - $origin.T + 3) ($left.B - $origin.T - 3)
+    $sent = Avg-Bright $Bmp ($right.L - $origin.L + 5) ($right.Rt - $origin.L - 5) ($right.T - $origin.T + 3) ($right.B - $origin.T - 3)
+    Get-GoeVisualFolderState $inbox $sent
 }
 
 # "2026-11-16 <am> 09:56" (OCR may drop or garble the colon) -> "2026-11-16 09:56"
@@ -1544,22 +1564,24 @@ function Test-GoeEmptyList {
 function Read-Rows([int]$ocrScale = 3) {
     $folder = Get-GoeScanFolder
     if ($folder -notin 'inbox','visual') { return @{ inbox = $false; rows = @() } }
-    try { $cap = Read-Window $main $ocrScale } catch { throw 'list-unreadable' }
+    try { $cap = Read-Window $main $ocrScale -RequireInbox:($folder -eq 'visual') } catch { throw 'list-unreadable' }
+    if (-not $cap) { return @{ inbox = $false; readable = $false; rows = @() } }
     $o = $cap.lines; $bmp = $cap.bmp
+    # A shared list also needs the inbox header in the same capture.
+    if ($folder -eq 'visual') {
+        $header = $L.unreadHeader -replace '\s', ''
+        $hasHeader = $o | Where-Object { ($_.t -replace '\s', '').Contains($header) } | Select-Object -First 1
+        if (-not $hasHeader) {
+            $bmp.Dispose()
+            return @{ inbox = $false; readable = $false; rows = @() }
+        }
+    }
     if ($DebugOcr -and -not $script:debugSaved) {
         New-Item -ItemType Directory -Force $Inbox | Out-Null
         $bmp.Save((Join-Path $Inbox 'debug-list.png'))
         @("main=$($mr.L),$($mr.T),$($mr.Rt),$($mr.B) list=$($lr.L),$($lr.T),$($lr.Rt),$($lr.B) listTop=$listTop listRight=$listRight timeMinX=$timeMinX bmp=$($bmp.Width)x$($bmp.Height)") +
             @($o | ForEach-Object { '{0} {1} {2}' -f $_.y, $_.x, $_.t }) | Set-Content (Join-Path $Inbox 'debug-list.txt') -Encoding utf8
         $script:debugSaved = $true
-    }
-    $visualInbox = $false
-    if ($folder -eq 'visual') {
-        $header = $L.unreadHeader -replace '\s', ''
-        $isInbox = [bool]($o | Where-Object { ($_.t -replace '\s', '').Contains($header) })
-        $bIn = Avg-Bright $bmp ($ir.L - $mr.L + 5) ($ir.Rt - $mr.L - 5) ($ir.T - $mr.T + 3) ($ir.B - $mr.T - 3)
-        $bSent = Avg-Bright $bmp ($sr.L - $mr.L + 5) ($sr.Rt - $mr.L - 5) ($sr.T - $mr.T + 3) ($sr.B - $mr.T - 3)
-        $visualInbox = $isInbox -and $null -ne $bIn -and $null -ne $bSent -and $bIn -lt $bSent - 30
     }
     # A row's time is found by its "yyyy-MM-dd am/pm hh:mm" shape alone, not by where it sits, so the GOE
     # window width does not matter (a fixed column cut missed every row in a narrow window, 2026-11-16).
@@ -1635,7 +1657,7 @@ function Read-Rows([int]$ocrScale = 3) {
         }
     }
     $bmp.Dispose()
-    $confirmed = $folder -eq (Get-GoeScanFolder) -and ($folder -eq 'inbox' -or $visualInbox)
+    $confirmed = $folder -eq (Get-GoeScanFolder)
     $readable = $confirmed -and ($rows.Count -gt 0 -or (Test-GoeEmptyList))
     @{ inbox = $confirmed; readable = $readable; visual = $folder -eq 'visual'; rows = @($rows) }
 }
@@ -1692,6 +1714,9 @@ try {
     if ($state -eq 'unsupported') {
         $folderProof = Get-GoeInboxPaneProof $main { Click $H[$L.sentButton] } { Click $H[$L.inboxButton] } {
             ($Force -or -not (Goe-IsForeground)) -and -not (Get-NoteWindow)
+        } {
+            $bitmap = Get-WindowBitmap $main
+            try { Get-GoeVisualFolder $bitmap } finally { $bitmap.Dispose() }
         }
         if ($folderProof.State -eq 'busy') { throw 'folder-busy' }
     } elseif ($state -eq 'inbox') {
@@ -1701,8 +1726,15 @@ try {
     Mark "folder proof: $($folderProof.State)"
     $H.list = $folderProof.Pane.List
     $H.scroll = $folderProof.Pane.Scroll
+    if ($folderProof.State -eq 'shared') {
+        $visibleFolder = Wait-NotAmbiguous {
+            $bitmap = Get-WindowBitmap $main
+            try { Get-GoeVisualFolder $bitmap } finally { $bitmap.Dispose() }
+        }
+        if ($visibleFolder -ne 'inbox') { throw 'inbox-not-confirmed' }
+    }
     Reset-ListScroll
-    $mr = Get-Rect $main; $lr = Get-Rect $H.list; $ir = Get-Rect $H[$L.inboxButton]; $sr = Get-Rect $H[$L.sentButton]
+    $mr = Get-Rect $main; $lr = Get-Rect $H.list
     $listTop = $lr.T - $mr.T; $listBottom = $lr.B - $mr.T; $listLeft = $lr.L - $mr.L; $listRight = $lr.Rt - $mr.L
     $timeMinX = $listLeft + [int](($listRight - $listLeft) * 0.4)  # debug output only
 
