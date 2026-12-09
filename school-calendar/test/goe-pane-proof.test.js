@@ -15,16 +15,21 @@ test('GOE 수신함은 발신함을 거쳐 같은 목록과 스크롤로 돌아�
     $b = @{ List = [IntPtr]20; Scroll = [IntPtr]21; Parent = [IntPtr]22 }
     $new = @{ List = [IntPtr]30; Scroll = [IntPtr]31; Parent = [IntPtr]32 }
     $mixed = @{ List = $a.List; Scroll = $b.Scroll; Parent = $b.Parent }
-    function Replay($first,$sent,$returned,[bool]$allowTrial) {
+    function Replay($first,$sent,$returned,[bool]$allowTrial,$inboxBrightness,$sentBrightness) {
         $script:samples = [Collections.Queue]::new()
         foreach ($sample in $first,$sent,$returned) { $script:samples.Enqueue($sample) }
         $actions = [Collections.Generic.List[string]]::new()
-        $proof = Get-GoeInboxPaneProof ([IntPtr]1) { $actions.Add('sent') } { $actions.Add('inbox') } { $allowTrial }
+        $proof = Get-GoeInboxPaneProof ([IntPtr]1) { $actions.Add('sent') } { $actions.Add('inbox') } { $allowTrial } {
+            Get-GoeVisualFolderState $inboxBrightness $sentBrightness
+        }
         [pscustomobject]@{ state=$proof.State; actions=($actions -join ','); acceptsFirst=(Test-GoeSamePane $proof.Pane $first); acceptsSent=(Test-GoeSamePane $proof.Pane $sent) }
     }
     @(
       Replay $a $b $a $true
-      Replay $a $a $a $true
+      Replay $a $a $a $true 500 400
+      Replay $a $a $a $true 400 500
+      Replay $a $a $a $true 500 480
+      Replay $a $a $a $true 500 $null
       Replay $a $b $new $true
       Replay $a $mixed $a $true
       Replay $a $null $a $true
@@ -37,8 +42,8 @@ test('GOE 수신함은 발신함을 거쳐 같은 목록과 스크롤로 돌아�
     env: { ...process.env, GOE_PROOF_HELPER: path.resolve(__dirname, '../../collector/goe/goe-folder-state.ps1') }
   });
   const replay = JSON.parse(output);
-  assert.deepEqual(replay.map(r => r.state), ['inbox', 'shared', 'ambiguous', 'ambiguous', 'ambiguous', 'busy']);
+  assert.deepEqual(replay.map(r => r.state), ['inbox', 'shared', 'ambiguous', 'ambiguous', 'ambiguous', 'ambiguous', 'ambiguous', 'ambiguous', 'busy']);
   assert.equal(replay[0].acceptsFirst, true);
   assert.equal(replay[0].acceptsSent, false);
-  assert.deepEqual(replay.map(r => r.actions), ['sent,inbox', 'sent,inbox', 'sent,inbox', 'sent,inbox', 'sent,inbox', '']);
+  assert.deepEqual(replay.map(r => r.actions), [...Array(8).fill('sent,inbox'), '']);
 });

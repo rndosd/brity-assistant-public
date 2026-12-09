@@ -17,9 +17,10 @@ test('GOE 수신함은 머리글의 OCR 띄어쓰기가 달라도 확인하고 �
     $ProgressPreference = 'SilentlyContinue'
     [Console]::OutputEncoding = [Text.Encoding]::UTF8
     Add-Type -AssemblyName System.Drawing
+    . (Join-Path (Split-Path $env:GOE_COLLECTOR_TEST) 'goe-folder-state.ps1')
     $ast = [Management.Automation.Language.Parser]::ParseFile($env:GOE_COLLECTOR_TEST, [ref]$null, [ref]$null)
     $functions = $ast.FindAll({ param($n)
-      $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in 'Read-Rows','Avg-Bright','Parse-ListTime'
+      $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in 'Read-Rows','Read-Window','Get-GoeVisualFolder','Avg-Bright','Parse-ListTime'
     }, $true)
     foreach ($fn in $functions) { . ([scriptblock]::Create($fn.Extent.Text)) }
     $L = Get-Content (Join-Path (Split-Path $env:GOE_COLLECTOR_TEST) 'labels.json') -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -27,6 +28,11 @@ test('GOE 수신함은 머리글의 OCR 띄어쓰기가 달라도 확인하고 �
     $ir = @{ L=10; T=5; Rt=85; B=30 }
     $sr = @{ L=90; T=5; Rt=165; B=30 }
     $listTop = 45; $listBottom = 145
+    $main = 1
+    $H = @{ $L.inboxButton = 2; $L.sentButton = 3 }
+    function Get-Rect($handle) {
+      switch ($handle) { 1 { $mr } 2 { $ir } 3 { $sr } }
+    }
     function Test-GoeEmptyList { $false }
     $folderState = 'visual'
     function Get-GoeScanFolder {
@@ -37,16 +43,22 @@ test('GOE 수신함은 머리글의 OCR 띄어쓰기가 달라도 확인하고 �
       }
       $folderState
     }
-    function Read-Window {
+    function Get-WindowBitmap {
       $bmp = [Drawing.Bitmap]::new($mr.Rt, $mr.B)
       $g = [Drawing.Graphics]::FromImage($bmp)
       $g.Clear([Drawing.Color]::White)
       $r = if ($selected -eq 'inbox') { $ir } else { $sr }
       $g.FillRectangle([Drawing.Brushes]::DimGray, $r.L, $r.T, ($r.Rt - $r.L), ($r.B - $r.T))
       $g.Dispose()
-      @{ bmp=$bmp; lines=@([pscustomobject]@{ x=10; y=35; t=$header }) }
+      $bmp
+    }
+    function Read-OcrRegion {
+      $script:ocrCalls++
+      $word = @{ BoundingRect = @{ X=10; Y=35 } }
+      @{ scaleX=1; scaleY=1; result=@{ Lines=@(@{ Words=@($word); Text=$header }) } }
     }
     function Confirm([string]$header, [string]$selected) { (Read-Rows).inbox }
+    $script:ocrCalls = 0
     $checks = [ordered]@{
       normal = Confirm '읽지 않은 쪽지 먼저' 'inbox'
       joined = Confirm '읽지않은쪽지 먼저' 'inbox'
@@ -56,6 +68,7 @@ test('GOE 수신함은 머리글의 OCR 띄어쓰기가 달라도 확인하고 �
     }
     $ir = @{ L=0; T=0; Rt=0; B=0 }
     $checks.missingButton = Confirm '읽지 않은 쪽지 먼저' 'inbox'
+    $checks.ocrCallsBeforeNative = $script:ocrCalls
     $folderState = 'inbox'
     $checks.provenWithoutHeader = Confirm '???' 'inbox'
     $checks.blankRead = (Read-Rows).readable
@@ -73,6 +86,7 @@ test('GOE 수신함은 머리글의 OCR 띄어쓰기가 달라도 확인하고 �
   });
   assert.deepEqual(JSON.parse(output), {
     normal: true, joined: true, spaced: true, wrongHeader: false, sentSelected: false, missingButton: false,
+    ocrCallsBeforeNative: 4,
     provenWithoutHeader: true, blankRead: false, confirmedEmpty: true, changedDuringOcr: false, sentWithoutCapture: false
   });
 });

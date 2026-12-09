@@ -74,26 +74,40 @@ function Wait-GoeNotePane([IntPtr]$Main, $Previous, [switch]$RequireChange) {
     if ($RequireChange -and -not $changed -and (Test-GoeSamePane $pane $Previous)) { return $pane }
 }
 
-# Only folder buttons are invoked. No list contents are inspected in the sent folder.
+function Get-GoeVisualFolderState($InboxBrightness, $SentBrightness) {
+    if ($null -eq $InboxBrightness -or $null -eq $SentBrightness) { return 'ambiguous' }
+    if ($InboxBrightness -lt $SentBrightness - 30) { return 'inbox' }
+    if ($SentBrightness -lt $InboxBrightness - 30) { return 'sent' }
+    'ambiguous'
+}
+
+# Only folder buttons are inspected in the sent folder.
 # The caller has already selected inbox. Requiring the original pane after returning
 # to inbox rejects recycled/recreated handles or a change of tab during calibration.
-function Get-GoeInboxPaneProof([IntPtr]$Main, [scriptblock]$SelectSent, [scriptblock]$SelectInbox, [scriptblock]$CanSwitch) {
+function Get-GoeInboxPaneProof([IntPtr]$Main, [scriptblock]$SelectSent, [scriptblock]$SelectInbox, [scriptblock]$CanSwitch, [scriptblock]$ReadVisualFolder) {
     $initial = Wait-GoeNotePane $Main
     if (-not $initial) { return @{ State = 'ambiguous' } }
     if (-not (& $CanSwitch)) { return @{ State = 'busy' } }
+    $same = $false
+    $sentLook = $null
     try {
         & $SelectSent
         $sent = Wait-GoeNotePane $Main $initial -RequireChange
+        $same = Test-GoeSamePane $initial $sent
+        if ($same) { $sentLook = & $ReadVisualFolder }
     } finally {
         $canReturn = & $CanSwitch
         if ($canReturn) { & $SelectInbox }
     }
     if (-not $canReturn) { return @{ State = 'busy' } }
     if (-not $sent) { return @{ State = 'ambiguous' } }
-    $same = Test-GoeSamePane $initial $sent
     $returned = Wait-GoeNotePane $Main $sent -RequireChange:(-not $same)
     if (-not (Test-GoeSamePane $initial $returned)) { return @{ State = 'ambiguous' } }
-    if ($same) { return @{ State = 'shared'; Pane = $returned } }
+    if ($same) {
+        if ($sentLook -ne 'sent') { return @{ State = 'ambiguous' } }
+        # The caller confirms the inbox button and header in each capture before reading rows.
+        return @{ State = 'shared'; Pane = $returned }
+    }
     if ($initial.List -eq $sent.List -or $initial.Scroll -eq $sent.Scroll -or $initial.Parent -eq $sent.Parent) { return @{ State = 'ambiguous' } }
     @{ State = 'inbox'; Pane = $returned; Sent = $sent }
 }
