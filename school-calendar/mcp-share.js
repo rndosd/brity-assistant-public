@@ -9,6 +9,7 @@ const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const { CalendarError, writeJson } = require('./store');
 const { normalizeProposals } = require('./memo');
+const lessonModel = require('./renderer/lesson-model');
 
 const BRIDGE = 'CalendarMcp.exe';
 const BRANDED_BRIDGE = 'CalendarMcp-Branded.exe';
@@ -217,6 +218,95 @@ class McpShare {
     });
   }
 
+  // ── 수업(12/10 사용자 "수업쪽에 mcp 기능 부족한거 보충") ──
+  // 앱이 지난주 월요일부터 6주치 수업을 파일로 내놓으면 연결 프로그램의 get_lessons가 읽는다.
+  // 수업 메모·자료는 선생님이 적은 것이라 AI 작업 메뉴를 끄면 파일을 지운다.
+  lessonsFile() {
+    return this.inboxRoot && path.join(this.root, 'lessons-v1', path.basename(this.inboxRoot) + '.json');
+  }
+
+  lessonView(store, today = new Date()) {
+    const plan = store.lessons;
+    const mode = lessonModel.lessonMode(store.settings.profile);
+    const schedule = plan[mode];
+    const start = new Date(today.getFullYear(), today.getMonth(), today.getDate() - ((today.getDay() + 6) % 7) - 7);
+    const day = offset => {
+      const date = new Date(start.getFullYear(), start.getMonth(), start.getDate() + offset);
+      return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+    };
+    const days = [];
+    for (let offset = 0; offset < 42; offset++) {
+      const date = day(offset);
+      const lessons = lessonModel.lessonsOn(date, schedule, plan.term, { changes: plan.changes, mode }).map(({ period, cell, changed }) => {
+        const id = lessonModel.recordKey(mode, date, period);
+        const record = plan.records[id];
+        const parts = lessonModel.partsOf(cell);
+        const time = plan.periodTimes?.[period - 1];
+        return { lesson_id: id, period, time: time ? `${time[0]}-${time[1]}` : '', ...(parts.cls && { class: parts.cls }), subject: parts.subject,
+          ...(changed && { changed_today: true }), memo: record?.memo || '', files: (record?.files || []).map(file => ({ name: file.name, path: file.path })) };
+      });
+      if (lessons.length) days.push({ date, weekday: lessonModel.WEEKDAYS[(new Date(date + 'T00:00').getDay() + 6) % 7], lessons });
+    }
+    return { mode: mode === 'subject' ? '교과' : '담임', from: day(0), to: day(41), days };
+  }
+
+  async publishLessons(store, enabled = true) {
+    const file = this.lessonsFile();
+    if (!file) return;
+    if (!enabled) { await fs.rm(file, { force: true }).catch(() => {}); this.lastLessons = null; return; }
+    const view = this.lessonView(store);
+    const text = JSON.stringify(view);
+    if (text === this.lastLessons) return;
+    await folder(this.root, true);
+    await folder(path.dirname(file), true);
+    await writeJson(file, { ...view, updatedAt: new Date().toISOString() });
+    this.lastLessons = text;
+  }
+
+  // save_lesson_note로 남긴 메모·자료를 수업에 붙인다. 메모는 기존 메모 뒤에 'AI · '로 시작하는 문단으로 덧붙인다.
+  async takeLessonNotes(store) {
+    if (!this.inboxRoot) return [];
+    const dir = path.join(this.root, 'lesson-inbox-v1', path.basename(this.inboxRoot));
+    const names = [];
+    try {
+      for await (const entry of await fs.opendir(dir)) {
+        if (entry.isFile() && entry.name.endsWith('.json') && SUBMISSION_ID.test(entry.name.slice(0, -5))) names.push(entry.name);
+      }
+    } catch (error) {
+      if (error.code === 'ENOENT') return [];
+      throw error;
+    }
+    const done = [];
+    for (const name of names.sort()) {
+      const file = path.join(dir, name);
+      let record;
+      try {
+        const stat = await fs.lstat(file);
+        if (!stat.isFile() || stat.size > INBOX_FILE_LIMIT) continue;
+        record = JSON.parse(await fs.readFile(file, 'utf8'));
+      } catch { continue; }
+      if (record?.status !== 'queued' || record.id !== name.slice(0, -5)) continue;
+      let status = 'applied', detail = '';
+      try {
+        const id = String(record.lesson_id || '');
+        const note = String(record.note || '').trim().slice(0, 2000);
+        const current = store.lessonRecord(id);
+        if (!this.lessonView(store).days.some(entry => entry.lessons.some(lesson => lesson.lesson_id === id))) throw new Error('수업을 찾지 못했습니다.');
+        const paths = Array.isArray(record.files) ? record.files.filter(item => typeof item === 'string').slice(0, 10) : [];
+        if (note) await store.setLessonRecord(id, { memo: [current.memo.trim(), 'AI · ' + note].filter(Boolean).join('\n\n') });
+        let skipped = 0;
+        for (const filePath of paths) await store.addLessonFiles(id, [filePath]).catch(() => { skipped++; });
+        const [, date, period] = id.split('|');
+        done.push({ date, period: Number(period), memo: !!note, files: paths.length - skipped, skipped });
+      } catch (error) {
+        status = 'failed';
+        detail = String(error?.message || error).slice(0, 200);
+      }
+      await writeJson(file, { id: record.id, lesson_id: record.lesson_id, status, ...(detail && { detail }) }).catch(() => {});
+    }
+    return done;
+  }
+
   finishInboxEntry(dir, { id, fingerprint }, status, count) {
     return writeJson(path.join(dir, id + '.json'), { id, fingerprint, status, count });
   }
@@ -239,7 +329,7 @@ class McpShare {
       const tools = replies.find(reply => reply.id === 2)?.result?.tools || [];
       const expectedName = this.serverArgs.length ? this.calendarServer : 'school-calendar';
       const expectedTools = ['list_shared_work', 'get_shared_work', 'read_shared_attachment', 'save_work_result'];
-      if (this.serverArgs.length) expectedTools.push('send_tasks_to_inbox');
+      if (this.serverArgs.length) expectedTools.push('send_tasks_to_inbox', 'get_lessons', 'save_lesson_note');
       if (server?.name !== expectedName || (this.serverArgs.length && server.title !== this.calendarName) ||
         !expectedTools.every(name => tools.some(tool => tool.name === name))) throw new Error('Unexpected MCP response');
       return true;
@@ -276,7 +366,7 @@ class McpShare {
         `${claude} mcp get ${name}`,
         `${claude} mcp add --scope local --transport stdio ${name} -- ${executable}`,
         '',
-        `등록한 뒤 다시 조회해 실행 파일 경로와 stdio 설정 및 인자를 확인하세요. 현재 채팅에서 ${name}의 도구 목록에 list_shared_work, save_work_result${args.length ? ', send_tasks_to_inbox' : ''}가 보이는지 확인하세요. 등록과 연결 중 어디까지 확인했는지 알려 주고, 새 채팅이나 앱을 다시 열어야 하면 다음 동작을 한 줄로 안내하세요. 연결 시험은 도구 목록 확인까지만 진행하세요. 사용자가 “${this.calendarName}”라고 하면 이 서버를 사용하세요.`
+        `등록한 뒤 다시 조회해 실행 파일 경로와 stdio 설정 및 인자를 확인하세요. 현재 채팅에서 ${name}의 도구 목록에 list_shared_work, save_work_result${args.length ? ', send_tasks_to_inbox, get_lessons, save_lesson_note' : ''}가 보이는지 확인하세요. 등록과 연결 중 어디까지 확인했는지 알려 주고, 새 채팅이나 앱을 다시 열어야 하면 다음 동작을 한 줄로 안내하세요. 연결 시험은 도구 목록 확인까지만 진행하세요. 사용자가 “${this.calendarName}”라고 하면 이 서버를 사용하세요.`
       ].join('\n');
     };
     const configs = {
