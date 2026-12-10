@@ -149,11 +149,12 @@ internal static class CalendarMcp
                         " when the user names that calendar. If several calendar services could match and the context is unclear, ask which one they mean. ") +
                         "Use list_shared_work to locate the work explicitly shared by the user in Calendar. " +
                         (readOnly ? "" : "Use save_work_result to return the finished draft to that card when requested by the user. ") +
+                        (CanSendInbox ? "Use get_lessons to read the teacher's timetable, lesson memos and linked materials for up to six weeks. Use save_lesson_note only when the user asks to leave a note or link a file on a lesson; it appends to the lesson memo without review. " : "") +
                         (CanSendInbox ? "Use send_tasks_to_inbox only when the user asks to add, send or register tasks in this calendar. The app adds them to the calendar directly within a few seconds while it is open (or the next time it opens), skipping tasks with the same title and date; the user can undo from the app. " : "") + SourceNotice
                 };
                 break;
             case "ping": result = new { }; break;
-            case "tools/list": result = new { tools = readOnly ? ReadTools : ReadTools.Concat(CanSendInbox ? new[] { SaveTool, InboxTool } : new[] { SaveTool }).ToArray() }; break;
+            case "tools/list": result = new { tools = readOnly ? ReadTools : ReadTools.Concat(CanSendInbox ? new[] { SaveTool, InboxTool, LessonsTool, LessonNoteTool } : new[] { SaveTool }).ToArray() }; break;
             case "tools/call": result = CallTool(args); break;
             default: return Error(id, -32601, "Unknown method.");
         }
@@ -205,6 +206,90 @@ internal static class CalendarMcp
             }
         }, new[] { "submission_id", "source", "items" }, false);
 
+    private static readonly Regex LessonId = new Regex(@"\A(?:homeroom|subject)\|\d{4}-\d{2}-\d{2}\|\d{1,2}\z", RegexOptions.CultureInvariant);
+    private static readonly object LessonsTool = Tool("get_lessons",
+        "Read the teacher's lessons in this calendar for a date range (at most 31 days, within last week to about five weeks ahead): date, period, time, class, subject, lesson memo and linked material files with local paths. Days without lessons are omitted.",
+        new {
+            from = new { type = "string", pattern = "^\\d{4}-\\d{2}-\\d{2}$", description = "First date, YYYY-MM-DD." },
+            to = new { type = "string", pattern = "^\\d{4}-\\d{2}-\\d{2}$", description = "Last date, YYYY-MM-DD." }
+        }, new[] { "from", "to" });
+    private static readonly object LessonNoteTool = Tool("save_lesson_note",
+        "Leave a short note on one lesson and/or link local files (such as a worksheet you saved) to it. Use only when the user asks. The note is appended to the lesson memo; existing text is kept.",
+        new {
+            submission_id = new { type = "string", description = "A UUID for this note. Reuse it with the same content when retrying." },
+            lesson_id = new { type = "string", description = "The lesson_id from get_lessons." },
+            note = new { type = "string", maxLength = 2000, description = "Plain text to append, or an empty string when only linking files." },
+            files = new { type = "array", maxItems = 10, items = new { type = "string" }, description = "Absolute paths of existing local files to link, or an empty array." }
+        }, new[] { "submission_id", "lesson_id", "note", "files" }, false);
+
+    private static IDictionary<string, object> LessonView()
+    {
+        try
+        {
+            string folder = ExistingChild(Root, "lessons-v1", true);
+            byte[] bytes = ReadBytes(ExistingChild(folder, identity.Product + ".json", false), 2 * 1024 * 1024);
+            var view = bytes == null ? null : Json.DeserializeObject(DecodeText(bytes)) as IDictionary<string, object>;
+            if (view == null || !(Value(view, "days") is IList)) throw new ToolException("The lesson list could not be read. Open the calendar and try again.");
+            return view;
+        }
+        catch (FileNotFoundException) { throw new ToolException("No lessons are shared yet. Open the calendar, set up the timetable in the 수업 tab, and keep 'AI 작업 메뉴·결과 보이기' on."); }
+        catch (DirectoryNotFoundException) { throw new ToolException("No lessons are shared yet. Open the calendar, set up the timetable in the 수업 tab, and keep 'AI 작업 메뉴·결과 보이기' on."); }
+    }
+
+    private static object GetLessons(IDictionary<string, object> args)
+    {
+        string from = Value(args, "from") as string, to = Value(args, "to") as string;
+        if (args == null || args.Count != 2 || !InboxDate(from) || !InboxDate(to) || string.CompareOrdinal(from, to) > 0)
+            throw new ToolException("Provide from and to dates in YYYY-MM-DD form, from on or before to.");
+        if ((DateTime.ParseExact(to, "yyyy-MM-dd", CultureInfo.InvariantCulture) - DateTime.ParseExact(from, "yyyy-MM-dd", CultureInfo.InvariantCulture)).TotalDays > 30)
+            throw new ToolException("Ask for at most 31 days at a time.");
+        var view = LessonView();
+        string first = Value(view, "from") as string, last = Value(view, "to") as string;
+        var days = ((IList)Value(view, "days")).Cast<object>().Select(day => day as IDictionary<string, object>)
+            .Where(day => day != null && string.CompareOrdinal(Value(day, "date") as string, from) >= 0 && string.CompareOrdinal(Value(day, "date") as string, to) <= 0).ToArray();
+        return Text(Json.Serialize(new { mode = Value(view, "mode"), available_from = first, available_to = last, updated_at = Value(view, "updatedAt"), days }) +
+            "\nLesson memos are the teacher's own notes. Linked file paths can be opened with your file tools.");
+    }
+
+    private static object SaveLessonNote(IDictionary<string, object> args)
+    {
+        string id = Value(args, "submission_id") as string;
+        string lessonId = Value(args, "lesson_id") as string;
+        string note = (Value(args, "note") as string ?? "").Trim();
+        var rawFiles = Value(args, "files") as IList;
+        if (args == null || args.Count != 4 || id == null || !TaskId.IsMatch(id) || lessonId == null || !LessonId.IsMatch(lessonId) ||
+            Value(args, "note") == null || note.Length > 2000 || rawFiles == null || rawFiles.Count > 10)
+            throw new ToolException("Provide a submission UUID, a lesson_id from get_lessons, a note of up to 2000 characters, and up to 10 file paths.");
+        string[] files = rawFiles.Cast<object>().Select(item => item as string).ToArray();
+        foreach (string file in files)
+            if (file == null || file.Length > 1000 || !SingleLine(file) || !Path.IsPathRooted(file) || !File.Exists(file))
+                throw new ToolException("Link only existing local files with absolute paths.");
+        if (note.Length == 0 && files.Length == 0) throw new ToolException("Provide a note or at least one file.");
+        var view = LessonView();
+        bool known = ((IList)Value(view, "days")).Cast<object>().Any(day => Value(day as IDictionary<string, object>, "lessons") is IList &&
+            ((IList)Value(day as IDictionary<string, object>, "lessons")).Cast<object>().Any(lesson => Value(lesson as IDictionary<string, object>, "lesson_id") as string == lessonId));
+        if (!known) throw new ToolException("This lesson is not in the shared range. Call get_lessons and use one of its lesson_id values.");
+        id = id.ToLowerInvariant();
+        var bytes = Utf8.GetBytes(Json.Serialize(new { id, lesson_id = lessonId, note, files, receivedAt = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture), status = "queued" }));
+        if (bytes.Length > MaxInboxBytes) throw new ToolException("The note is too long.");
+        string folder = CreateResultDirectory(CreateResultDirectory(Root, "lesson-inbox-v1"), identity.Product);
+        string name = id + ".json";
+        string destination = Path.Combine(folder, name);
+        if (File.Exists(destination)) return Text(Json.Serialize(new { submission_id = id, status = "already_received" }));
+        string staging = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".tmp");
+        try
+        {
+            using (var stream = new FileStream(staging, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                stream.Write(bytes, 0, bytes.Length);
+            File.Move(staging, destination);
+        }
+        finally
+        {
+            if (File.Exists(staging)) File.Delete(staging);
+        }
+        return Text(Json.Serialize(new { submission_id = id, status = "queued", note = "The calendar adds it to the lesson within a few seconds while it is open." }));
+    }
+
     private static object Tool(string name, string description, object properties, string[] required, bool readOnly = true)
     {
         return new {
@@ -229,6 +314,11 @@ internal static class CalendarMcp
             {
                 if (!CanSendInbox) throw new ToolException("Choose your Brity or GOE Calendar connection to send tasks.");
                 return new { content = new[] { SendInboxTasks(args) } };
+            }
+            if (name == "get_lessons" || name == "save_lesson_note")
+            {
+                if (!CanSendInbox) throw new ToolException("Choose your Brity or GOE Calendar connection to use lessons.");
+                return new { content = new[] { name == "get_lessons" ? GetLessons(args) : SaveLessonNote(args) } };
             }
             Share share = CurrentShare();
             if (name == "list_shared_work")

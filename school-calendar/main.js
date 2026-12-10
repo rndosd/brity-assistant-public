@@ -1350,6 +1350,7 @@ function bindHandlers() {
   });
   bind('external-ai-work-visibility', async enabled => {
     await store.setShowExternalAiWork(enabled);
+    await mcpShare.publishLessons(store, enabled !== false).catch(() => {});
     return changed(snapshot());
   });
   bind('rules', async () => {
@@ -1435,9 +1436,13 @@ function bindHandlers() {
   });
 
   bind('ai-inbox-take', async () => {
+    if (store.settings.showExternalAiWork === false) return { batches: [], lessons: [] };
     const results = await mcpShare.takeInbox(store);
-    if (results.some(result => result.tasks.length)) publish();
-    return results.map(({ source, tasks, skipped }) => ({ source, skipped, tasks: tasks.map(task => ({ id: task.id, title: task.title })) }));
+    // 수업 메모는 채팅의 save_lesson_note로 오고, 수업 목록은 get_lessons가 읽도록 내놓는다(12/10).
+    const lessons = await mcpShare.takeLessonNotes(store).catch(() => []);
+    await mcpShare.publishLessons(store).catch(() => {});
+    if (results.some(result => result.tasks.length) || lessons.length) publish();
+    return { lessons, batches: results.map(({ source, tasks, skipped }) => ({ source, skipped, tasks: tasks.map(task => ({ id: task.id, title: task.title })) })) };
   });
   bind('mcp-share', (id, attachments) => mcpShare.publish(store, id, attachments));
   bind('mcp-revoke', id => mcpShare.revoke(id));

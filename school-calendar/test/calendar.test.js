@@ -737,6 +737,42 @@ test('채팅에서 보낸 할 일은 바로 달력에 들어가고, 같은 업�
   assert.equal(JSON.parse(await fs.readFile(path.join(goe.inboxRoot, second + '.json'), 'utf8')).status, 'queued');
 });
 
+test('수업은 6주치를 MCP 폴더에 내놓고, 채팅이 남긴 수업 메모·자료를 기존 메모 뒤에 붙인다', async t => {
+  const { root, makeStore } = await setup(t);
+  const shareFolder = path.join(root, 'mcp');
+  const goe = new McpShare(shareFolder, 'GOE 메신저 캘린더', 'goe');
+  const store = await makeStore();
+  store.lessons = { ...store.lessons, homeroom: [['국어', '수학', '과학', '사회', '체육'], ['음악', '', '', '', '미술']],
+    periodTimes: [['09:00', '09:40'], ['09:50', '10:30']] };
+  const day = offset => { const d = new Date(); d.setDate(d.getDate() + offset); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  let monday = 0; while (new Date(day(monday) + 'T00:00').getDay() !== 1) monday++;
+  const id = `homeroom|${day(monday)}|1`;
+  await store.setLessonRecord(id, { memo: '교과서 40쪽' });
+  await goe.publishLessons(store);
+  const file = goe.lessonsFile();
+  const view = JSON.parse(await fs.readFile(file, 'utf8'));
+  assert.equal(view.mode, '담임');
+  assert.equal(view.days.length, 30);
+  const lesson = view.days.find(item => item.date === day(monday)).lessons[0];
+  assert.deepEqual({ ...lesson, files: lesson.files.length }, { lesson_id: id, period: 1, time: '09:00-09:40', subject: '국어', memo: '교과서 40쪽', files: 0 });
+
+  const material = path.join(root, '학습지.hwpx');
+  await fs.writeFile(material, 'x');
+  const inbox = path.join(shareFolder, 'lesson-inbox-v1', 'goe');
+  await fs.mkdir(inbox, { recursive: true });
+  const first = randomUUID(), wrong = randomUUID();
+  await fs.writeFile(path.join(inbox, first + '.json'), JSON.stringify({ id: first, lesson_id: id, note: '학습지 만들어 둠', files: [material, path.join(root, '없음.pdf')], status: 'queued' }));
+  await fs.writeFile(path.join(inbox, wrong + '.json'), JSON.stringify({ id: wrong, lesson_id: 'homeroom|2020-01-06|1', note: 'x', files: [], status: 'queued' }));
+  const done = await goe.takeLessonNotes(store);
+  assert.deepEqual(done, [{ date: day(monday), period: 1, memo: true, files: 1, skipped: 1 }]);
+  assert.equal(store.lessonRecord(id).memo, '교과서 40쪽\n\nAI · 학습지 만들어 둠');
+  assert.deepEqual(store.lessonRecord(id).files.map(item => item.name), ['학습지.hwpx']);
+  assert.equal(JSON.parse(await fs.readFile(path.join(inbox, wrong + '.json'), 'utf8')).status, 'failed');
+  assert.deepEqual(await goe.takeLessonNotes(store), []);
+  await goe.publishLessons(store, false);
+  await assert.rejects(fs.stat(file), { code: 'ENOENT' });
+});
+
 test('외부 AI가 반환한 결과와 캘린더에서 맡긴 결과를 같은 쪽지에서만 다시 읽는다', async t => {
   const { root, makeStore, notes } = await setup(t);
   await writeNote(notes, note(noteId));

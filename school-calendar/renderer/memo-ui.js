@@ -199,7 +199,15 @@
     aiAdded.tasks = [];
     $('ai-added').hidden = true;
   }
-  function showAiAdded(results) {
+  function lessonNotice(lessons) {
+    if (!lessons.length) return '';
+    const first = lessons[0];
+    const day = `${Number(first.date.slice(5, 7))}/${Number(first.date.slice(8))} ${first.period}교시`;
+    const what = first.memo && first.files ? '메모와 자료' : first.files ? '자료' : '메모';
+    return lessons.length > 1 ? `AI가 ${day} 외 ${lessons.length - 1}개 수업에 메모·자료를 남겼어요.` : `AI가 ${day} 수업에 ${what}를 남겼어요.`;
+  }
+  function showAiAdded({ batches: results, lessons }) {
+    if (lessons.length) { redraw(); notice(lessonNotice(lessons) + (lessons.some(item => item.skipped) ? ' 찾지 못한 파일은 연결하지 않았어요.' : '')); }
     const tasks = results.flatMap(result => result.tasks);
     const skipped = results.reduce((sum, result) => sum + result.skipped, 0);
     if (!tasks.length && !skipped) return;
