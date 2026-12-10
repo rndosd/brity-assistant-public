@@ -46,6 +46,11 @@
       <button type="button" class="button" id="collector-connect" hidden>연결</button>
       <button type="button" class="button text-button small" id="start-guide" hidden>처음 시작 안내 ↗</button>
     </section>
+    <section class="update-bar" id="mcp-connect-bar" aria-label="AI 채팅 연결 권하기" hidden>
+      <span class="small-note" id="mcp-connect-bar-text" role="status"></span>
+      <button type="button" class="button primary" id="mcp-connect-bar-go">연결</button>
+      <button type="button" class="button text-button small" id="mcp-connect-bar-later">다음에</button>
+    </section>
     <section class="update-bar" id="update-bar" aria-label="새 판 알림" hidden>
       <strong id="update-title">새 판이 나왔습니다</strong>
       <span class="small-note" id="update-status" role="status"></span>
@@ -545,11 +550,13 @@
       </section>
       <section class="settings-section" data-settings-tab="agents" aria-labelledby="agent-mcp-heading" id="mcp-settings-actions">
         <h3 id="agent-mcp-heading">캘린더를 AI 채팅에 연결</h3>
-        <p class="small-note">연결 요청을 복사해 Codex나 Claude Code 채팅에 붙여넣고 보내세요.</p>
+        <p class="small-note">단추를 누르면 이 PC의 Codex·Claude Code에 캘린더를 등록합니다. 다른 AI 앱은 연결 요청을 복사해 그 채팅에 붙여넣으세요.</p>
         <div class="ai-actions">
-          <button type="button" class="button primary" id="mcp-copy-connect">MCP 연결 요청 복사</button>
+          <button type="button" class="button primary" id="mcp-connect-apps">Codex·Claude에 연결</button>
+          <button type="button" class="button" id="mcp-copy-connect">연결 요청 복사</button>
           <button type="button" class="button text-button small" id="guide-agent-video" hidden>안내 영상 ↗</button>
         </div>
+        <p class="small-note" id="mcp-connect-apps-status" role="status" hidden></p>
         <p class="small-note" id="mcp-copy-connect-status" role="status" hidden></p>
         <div class="ai-actions"><button type="button" class="button small" id="mcp-settings-open" aria-haspopup="dialog">직접 설정</button><button type="button" class="button small" id="mcp-check">연결 프로그램 확인</button></div>
         <p class="small-note" id="mcp-check-status" role="status" hidden></p>

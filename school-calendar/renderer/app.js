@@ -3943,6 +3943,55 @@ for (const page of ['codex-desktop', 'claude-setup']) {
 const connectionCopied = () => `${state.messenger.calendarName} 연결 요청을 복사했습니다. Codex나 Claude Code 채팅에 붙여넣고 보내세요.`;
 $('guide-agent-video').addEventListener('click', () => void api.openAiGuide('agent-video')
   .catch(error => setMessage('mcp-copy-connect-status', error.message, true)));
+// Codex·Claude Code에 직접 등록(12/10 사용자 "매번 설정하게 하지말고 복붙이나 연결로만 자동으로").
+// 누를 때만 등록하고, 켰을 때 설치된 앱에 연결이 없으면 머리줄에 한 줄 권한다('다음에'를 누르면 다시 안 권함).
+const CLIENT_NAMES = { codex: 'Codex', claude: 'Claude Code' };
+const MCP_BAR_KEY = 'calendar-mcp-connect-later';
+function describeConnect(result) {
+  const parts = [];
+  for (const [app, label] of Object.entries(CLIENT_NAMES)) {
+    const value = result[app];
+    if (!value) continue;
+    parts.push(value === 'failed' ? label + ' 등록 못 함(' + (result[app + 'Detail'] || '까닭 모름') + ')'
+      : label + (value === 'same' ? ' 이미 연결됨' : value === 'updated' ? ' 새로 고쳐 연결함' : ' 연결함'));
+  }
+  if (!parts.length) return { text: 'Codex·Claude Code를 이 PC에서 찾지 못했습니다. 다른 AI 앱은 연결 요청을 복사해 쓰세요.', error: true };
+  const failed = Object.keys(CLIENT_NAMES).some(app => result[app] === 'failed');
+  const changed = Object.keys(CLIENT_NAMES).some(app => ['added', 'updated'].includes(result[app]));
+  return { text: parts.join(' · ') + (changed ? '. 새 채팅에서 “' + state.messenger.calendarName + '”라고 부르세요(열려 있던 앱은 다시 켜야 할 수 있음).' : '.'), error: failed };
+}
+async function connectApps(button, statusId) {
+  button.disabled = true;
+  setMessage(statusId, '연결하는 중입니다. 몇 초 걸립니다.');
+  try {
+    const shown = describeConnect(await api.mcpClientsConnect());
+    setMessage(statusId, shown.text, shown.error);
+    return !shown.error;
+  } catch (error) { setMessage(statusId, error.message, true); return false; }
+  finally { button.disabled = false; }
+}
+$('mcp-connect-apps').addEventListener('click', () => void connectApps($('mcp-connect-apps'), 'mcp-connect-apps-status'));
+$('mcp-connect-bar-go').addEventListener('click', async () => {
+  if (await connectApps($('mcp-connect-bar-go'), 'mcp-connect-bar-text')) {
+    $('mcp-connect-bar-go').hidden = true;
+    $('mcp-connect-bar-later').textContent = '닫기';
+  }
+});
+$('mcp-connect-bar-later').addEventListener('click', () => {
+  if (!$('mcp-connect-bar-go').hidden) try { localStorage.setItem(MCP_BAR_KEY, '1'); } catch {}
+  $('mcp-connect-bar').hidden = true;
+});
+async function offerMcpConnect() {
+  try { if (localStorage.getItem(MCP_BAR_KEY)) return; } catch {}
+  let status;
+  try { status = await api.mcpClientsStatus(); } catch { return; }
+  const waiting = Object.entries(CLIENT_NAMES).filter(([app]) => ['missing', 'different'].includes(status[app])).map(([, label]) => label);
+  if (!waiting.length) return;
+  $('mcp-connect-bar-text').classList.remove('error');
+  $('mcp-connect-bar-text').textContent = waiting.join('·') + ' 채팅에서 ' + state.messenger.calendarName + '를 쓰려면 연결하세요. 업무 넣기·수업 보기를 채팅에서 할 수 있습니다.';
+  $('mcp-connect-bar').hidden = false;
+}
+setTimeout(() => void offerMcpConnect(), 4000);
 $('mcp-copy-connect').addEventListener('click', async () => {
   $('mcp-copy-connect').disabled = true;
   setMessage('mcp-copy-connect-status', '연결 요청을 준비하고 있습니다.');

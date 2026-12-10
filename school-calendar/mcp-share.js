@@ -311,6 +311,12 @@ class McpShare {
     return writeJson(path.join(dir, id + '.json'), { id, fingerprint, status, count });
   }
 
+  // mcp-clients.js가 Codex·Claude Code에 등록할 내용. 판 구분 서버만 옛 `calendar`를 지운다.
+  clientTarget() {
+    return { name: this.calendarServer, command: this.command, args: this.serverArgs,
+      legacyCommand: this.serverArgs.length ? this.legacyCommand : null };
+  }
+
   async checkBridge() {
     await this.installBridge({ rebuildSource: true });
     const messages = [
@@ -362,9 +368,9 @@ class McpShare {
         'Codex에서 현재 사용자 설정을 조회하고, 없으면 등록하세요.',
         `${codex} mcp get ${name} --json`,
         `${codex} mcp add ${name} -- ${executable}`,
-        'Claude Code에서 조회하고, 없으면 현재 프로젝트에 등록하세요.',
+        'Claude Code에서 조회하고, 없으면 모든 폴더에서 쓰도록 사용자 범위에 등록하세요.',
         `${claude} mcp get ${name}`,
-        `${claude} mcp add --scope local --transport stdio ${name} -- ${executable}`,
+        `${claude} mcp add --scope user --transport stdio ${name} -- ${executable}`,
         '',
         `등록한 뒤 다시 조회해 실행 파일 경로와 stdio 설정 및 인자를 확인하세요. 현재 채팅에서 ${name}의 도구 목록에 list_shared_work, save_work_result${args.length ? ', send_tasks_to_inbox, get_lessons, save_lesson_note' : ''}가 보이는지 확인하세요. 등록과 연결 중 어디까지 확인했는지 알려 주고, 새 채팅이나 앱을 다시 열어야 하면 다음 동작을 한 줄로 안내하세요. 연결 시험은 도구 목록 확인까지만 진행하세요. 사용자가 “${this.calendarName}”라고 하면 이 서버를 사용하세요.`
       ].join('\n');
