@@ -370,8 +370,19 @@ function offerProcessingUndo(saved, index, reference = false, source = 'detail')
   processingUndoTimer = setTimeout(expireProcessingUndo, 8000);
 }
 
+// 고른 업무 한꺼번에 처리한 것: 처리한 칸만 하나씩 되돌린다(12/10).
+function offerBulkUndo(steps, message) {
+  clearTimeout(processingUndoTimer);
+  processingUndo = { bulk: steps, source: 'agenda' };
+  $('processing-undo-button').disabled = false;
+  $('processing-undo').hidden = false;
+  $('processing-undo-message').textContent = message;
+  processingUndoTimer = setTimeout(expireProcessingUndo, 8000);
+}
+
 $('processing-undo-button').addEventListener('click', async () => {
   const action = processingUndo;
+  if (action?.bulk) return undoBulk(action);
   if (!action || completingTasks.has(action.id)) return;
   if (state.dirty || state.saving) {
     notice('지금 편집 중인 내용을 저장한 뒤 되돌릴 수 있습니다.');
@@ -968,11 +979,69 @@ function renderPickBar() {
   const send = button('button small primary', '프로젝트로 보내기');
   send.dataset.focusKey = 'pick-send';
   send.addEventListener('click', openPickProject);
+  // 고른 업무를 한꺼번에 완료·확인(12/10 사용자 "그럴까나 … 최대한 간결하게"). 날짜 옮기기는 두지 않는다.
+  const chosen = pickedTasks();
+  const doable = chosen.filter(task => processSteps(task).length);
+  const kinds = new Set(doable.map(task => task.type));
+  const finish = button('button small', kinds.size === 1 && kinds.has('알아 둘 것') ? '모두 확인' : kinds.size === 1 ? '모두 완료' : '모두 처리');
+  finish.dataset.focusKey = 'pick-finish';
+  finish.hidden = !doable.length;
+  finish.addEventListener('click', () => void processPicked(finish));
   const clear = button('button small', '해제');
   clear.dataset.focusKey = 'pick-clear';
   clear.addEventListener('click', () => { picked.clear(); renderPickBar(); });
-  bar.append(element('span', null, picked.size + '개 선택'), send, clear);
+  bar.append(element('span', null, picked.size + '개 선택'), send, finish, clear);
   agenda.append(bar);
+}
+
+function pickedTasks() {
+  return [...picked].map(id => state.snapshot.tasks.find(task => task.id === id)).filter(Boolean);
+}
+
+// 처리할 칸: 알아 둘 것은 확인 하나, 할 일은 아직 안 끝낸 칸마다 하나.
+function processSteps(task) {
+  if (task.candidate) return [];
+  if (task.type === '알아 둘 것') return task.referenceSeen ? [] : [{ id: task.id, reference: true }];
+  if (task.type !== '할 일') return [];
+  return boxes(task).filter(box => !box.done).map(box => ({ id: task.id, index: box.index }));
+}
+
+async function processPicked(control) {
+  if (state.dirty || state.saving) { notice('지금 편집 중인 내용을 저장한 뒤 처리할 수 있습니다.'); return; }
+  control.disabled = true;
+  const done = [];
+  let failed = 0;
+  for (const task of pickedTasks()) {
+    if (completingTasks.has(task.id)) { failed++; continue; }
+    completingTasks.add(task.id);
+    try {
+      for (const step of processSteps(task)) {
+        if (step.reference) await api.markReferenceSeen(step.id, true);
+        else await api.setDone(step.id, true, step.index);
+        done.push(step);
+      }
+    } catch { failed++; }
+    finally { completingTasks.delete(task.id); }
+  }
+  picked.clear();
+  redraw();
+  if (done.length) offerBulkUndo(done, new Set(done.map(step => step.id)).size + '개 처리했어요.' + (failed ? ` ${failed}개는 못 했어요.` : ''));
+  else notice('처리하지 못했습니다. 목록에서 하나씩 눌러 주세요.');
+}
+
+async function undoBulk(action) {
+  clearTimeout(processingUndoTimer);
+  $('processing-undo-button').disabled = true;
+  let failed = 0;
+  for (const step of [...action.bulk].reverse()) {
+    try {
+      if (step.reference) await api.markReferenceSeen(step.id, false);
+      else await api.setDone(step.id, false, step.index);
+    } catch { failed++; }
+  }
+  redraw();
+  if (action === processingUndo) { processingUndo = null; $('processing-undo').hidden = true; }
+  notice(failed ? '일부는 되돌리지 못했습니다. 목록에서 확인해 주세요.' : '되돌렸어요.');
 }
 
 let pickProject = null;
