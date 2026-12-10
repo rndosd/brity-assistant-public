@@ -5,7 +5,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { test } = require('node:test');
 const { CalendarStore } = require('../store');
-const { openProjectHandoff, listWorkProjects } = require('../project-handoff');
+const { openProjectHandoff, openProjectBatchHandoff, listWorkProjects } = require('../project-handoff');
 
 async function fixture(t) {
   const qa = path.join(__dirname, '..', '.qa');
@@ -112,4 +112,73 @@ test('입력한 지시와 줄바꿈이 작업 사본에 남고 Claude 실행 인
   assert.ok(!prompt.includes(instruction));
   assert.match(prompt, /같은 파일의 ‘사용자가 요청한 작업’을 진행해 주세요/);
   assert.doesNotMatch(prompt, /아직 맡긴 일이 없으면/);
+});
+
+async function batchFixture(t) {
+  const qa = path.join(__dirname, '..', '.qa');
+  await fs.mkdir(qa, { recursive: true });
+  const parent = await fs.realpath(qa);
+  const root = await fs.mkdtemp(path.join(parent, 'project-batch-'));
+  t.after(async () => {
+    if (await fs.realpath(root) === root && path.dirname(root) === parent) await fs.rm(root, { recursive: true, force: true });
+  });
+  const projectDir = path.join(root, '가상 프로젝트');
+  const inboxDir = path.join(root, 'inbox');
+  await Promise.all([fs.mkdir(projectDir), fs.mkdir(path.join(inboxDir, 'notes'), { recursive: true })]);
+  const notes = [
+    { id: '0_202611100000000001_0', title: '가상 연수 안내', body: '가상 연수 원문 | 표 기호', verified: true, files: ['안내.hwpx'] },
+    { id: '0_202611100000000002_0', title: '가상 설문 안내', body: '가상 설문 원문', verified: true, files: ['안내.hwpx', '명단.xlsx'] },
+    { id: '0_202611100000000003_0', title: '확인 전 쪽지', body: '확인 전 원문', verified: false, files: [] }
+  ];
+  for (const [index, note] of notes.entries()) {
+    const files = path.join(inboxDir, 'files', note.id);
+    await fs.mkdir(files, { recursive: true });
+    const saved = [];
+    for (const name of note.files) {
+      await fs.writeFile(path.join(files, name), note.title + name);
+      saved.push({ name, path: path.join(files, name) });
+    }
+    await fs.writeFile(path.join(inboxDir, 'notes', note.id + '.json'), JSON.stringify({
+      id: note.id, title: note.title, sender: '가상 발신자', datetime: `2026-11-10 0${index + 8}:00`, verified: note.verified, body: note.body, saved
+    }));
+  }
+  const store = new CalendarStore({ dataDir: path.join(root, 'data'), inboxDir, ruleSeed: path.join(__dirname, '..', 'rules-seed.md'), aiDefault: 'none' });
+  await store.init();
+  const tasks = (await store.refresh()).tasks;
+  const byTitle = title => tasks.find(task => task.title === title || task.noteId && notes.find(note => note.id === task.noteId)?.title === title);
+  return { store, projectDir, ids: notes.map(note => byTitle(note.title).id) };
+}
+
+test('여러 쪽지를 한 폴더로 묶고 첨부 이름 앞에 쪽지 번호를 붙이며 확인 전 쪽지는 뺀다', async t => {
+  const { store, projectDir, ids } = await batchFixture(t);
+  let url;
+  const result = await openProjectBatchHandoff({ store, taskIds: [ids[0], ids[0], ids[1], ids[2]], projectDir, agent: 'codex', openExternal: address => { url = new URL(address); } });
+  assert.equal(result.count, 2);
+  assert.equal(result.skipped.length, 1);
+  assert.match(path.basename(result.folder), /^묶음-/);
+  assert.deepEqual((await fs.readdir(path.join(result.folder, '첨부'))).sort(), ['1-안내.hwpx', '2-명단.xlsx', '2-안내.hwpx']);
+  const card = await fs.readFile(result.card, 'utf8');
+  assert.match(card, /# 묶어 보낸 쪽지 2개/);
+  assert.match(card, /\| 1 \| 가상 연수 안내 \| 가상 발신자 \|/);
+  assert.match(card, /가상 연수 원문 \| 표 기호/);
+  assert.match(card, /첨부\/2-명단\.xlsx/);
+  assert.doesNotMatch(card, /확인 전 원문/);
+  const prompt = url.searchParams.get('prompt');
+  assert.ok(prompt.includes(path.relative(projectDir, result.card).split(path.sep).join('/')));
+  assert.match(prompt, /쪽지 2개/);
+  assert.match(prompt, /할 일과 기한을 표로 정리/);
+  assert.ok(!prompt.includes('가상 연수 원문'));
+
+  let invocation;
+  const instruction = '두 쪽지 준비물을 "한 표"로.';
+  const claude = await openProjectBatchHandoff({ store, taskIds: [ids[1]], projectDir, agent: 'claude', instruction, openClaude: (cwd, text) => { invocation = text; } });
+  assert.ok((await fs.readFile(claude.card, 'utf8')).includes(instruction));
+  assert.ok(!invocation.includes(instruction));
+});
+
+test('묶어 보내기는 확인된 쪽지가 없거나 20개를 넘으면 폴더를 남기지 않는다', async t => {
+  const { store, projectDir, ids } = await batchFixture(t);
+  await assert.rejects(openProjectBatchHandoff({ store, taskIds: [ids[2]], projectDir, agent: 'codex', openExternal: () => {} }), /원문이 확인된 쪽지가 없어/);
+  await assert.rejects(openProjectBatchHandoff({ store, taskIds: Array(21).fill(ids[0]), projectDir, agent: 'codex', openExternal: () => {} }), /20개까지/);
+  assert.deepEqual(await fs.readdir(path.join(projectDir, '캘린더 쪽지')), []);
 });

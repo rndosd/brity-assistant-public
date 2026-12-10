@@ -71,13 +71,29 @@ async function launchClaude(project, prompt, explicit) {
 }
 
 async function openProjectHandoff({ store, taskId, selection, projectDir, agent, instruction = '', openExternal, openClaude = launchClaude }) {
-  if (agent !== 'codex' && agent !== 'claude') throw new CalendarError('프로젝트에서 사용할 AI를 골라 주세요.');
-  if (typeof projectDir !== 'string' || !path.isAbsolute(projectDir)) throw new CalendarError('프로젝트 폴더를 다시 골라 주세요.');
   if (!Array.isArray(selection) || selection.some(item => !item || !Number.isSafeInteger(item.index) || item.index < 0 ||
       typeof item.name !== 'string') || new Set(selection.map(item => item.index)).size !== selection.length) {
     throw new CalendarError('보낼 첨부를 다시 골라 주세요.');
   }
+  return handoff({ store, projectDir, agent, instruction, openExternal, openClaude, prefix: '쪽지-',
+    prepare: folder => store.prepareMcpWork(taskId, selection, folder, { includeAttachmentPaths: true }),
+    material: card => `이 프로젝트의 ${card}에서 받은 쪽지와 첨부 목록을 확인해 주세요. 작업에 필요한 첨부는 목록에 적힌 위치에서 열어 주세요.`,
+    idle: '아직 맡긴 일이 없으면 어떤 일을 할지 물어봐 주세요.' });
+}
 
+// 여러 쪽지를 한 폴더로 묶어 새 채팅 하나를 연다. 맡길 일이 없으면 쪽지마다 할 일·기한을 정리하는 데서 시작한다.
+async function openProjectBatchHandoff({ store, taskIds, projectDir, agent, instruction = '', openExternal, openClaude = launchClaude }) {
+  let prepared;
+  const result = await handoff({ store, projectDir, agent, instruction, openExternal, openClaude, prefix: '묶음-',
+    prepare: async folder => { prepared = await store.prepareMcpBatch(taskIds, folder); },
+    material: card => `이 프로젝트의 ${card}에 쪽지 ${prepared.count}개와 첨부가 있습니다. 맨 위 목록 표부터 확인해 주세요.`,
+    idle: '쪽지마다 해야 할 일과 기한을 표로 정리하고, 바로 할 수 있는 것부터 진행해 주세요.' });
+  return { ...result, ...prepared };
+}
+
+async function handoff({ store, projectDir, agent, instruction, openExternal, openClaude, prefix, prepare, material: describe, idle }) {
+  if (agent !== 'codex' && agent !== 'claude') throw new CalendarError('프로젝트에서 사용할 AI를 골라 주세요.');
+  if (typeof projectDir !== 'string' || !path.isAbsolute(projectDir)) throw new CalendarError('프로젝트 폴더를 다시 골라 주세요.');
   if (typeof instruction !== 'string' || instruction.length > 4000) throw new CalendarError('작업 지시는 4,000자 안에서 적어 주세요.');
   const request = instruction.trim();
   const project = await fs.realpath(projectDir).catch(() => null);
@@ -87,13 +103,12 @@ async function openProjectHandoff({ store, taskId, selection, projectDir, agent,
   if (!(await fs.lstat(parent)).isDirectory() || path.relative(project, await fs.realpath(parent)) !== HANDOFF_DIR) {
     throw new CalendarError('선택한 프로젝트 안에 쪽지 사본을 만들 수 없습니다.');
   }
-  const folder = await fs.mkdtemp(path.join(parent, '쪽지-'));
+  const folder = await fs.mkdtemp(path.join(parent, prefix));
   const card = path.join(folder, '업무.md');
   try {
-    await store.prepareMcpWork(taskId, selection, folder, { includeAttachmentPaths: true });
-    const relativeCard = path.relative(project, card).split(path.sep).join('/');
-    const material = `이 프로젝트의 ${relativeCard}에서 받은 쪽지와 첨부 목록을 확인해 주세요. 작업에 필요한 첨부는 목록에 적힌 위치에서 열어 주세요.`;
-    let prompt = `${material}\n\n아직 맡긴 일이 없으면 어떤 일을 할지 물어봐 주세요.\n\n`;
+    await prepare(folder);
+    const material = describe(path.relative(project, card).split(path.sep).join('/'));
+    let prompt = `${material}\n\n${idle}\n\n`;
     if (request) {
       await fs.appendFile(card, '\n\n## 사용자가 요청한 작업\n\n' + request + '\n', 'utf8');
       const reference = `${material}\n\n같은 파일의 ‘사용자가 요청한 작업’을 진행해 주세요.`;
@@ -121,4 +136,4 @@ async function openProjectHandoff({ store, taskId, selection, projectDir, agent,
   return { agent, folder, card };
 }
 
-module.exports = { openProjectHandoff, listWorkProjects };
+module.exports = { openProjectHandoff, openProjectBatchHandoff, listWorkProjects };

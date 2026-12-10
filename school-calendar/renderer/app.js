@@ -24,6 +24,9 @@ let noticeTimer;
 let agentWork = null;
 let noteAi = null;
 let projectSession = null;
+// 목록에서 고른 쪽지(업무 id). 다시 그려도 남고, 보내거나 해제하면 비운다.
+const picked = new Set();
+const PICK_LIMIT = 20;
 const workAgents = { codex: 'Codex', claude: 'Claude Code' };
 
 function element(tag, className, text) {
@@ -745,6 +748,26 @@ function agendaRow(task, entry, index, caption, tag) {
   row.dataset.taskId = task.id;
   row.addEventListener('click', () => selectTask(task.id, row.dataset.focusKey, row.closest('[data-queue]')?.dataset.queue));
   item.append(row);
+  // 쪽지 여러 개를 골라 프로젝트로 한 번에 보낸다(12/10). 받은 쪽지만, AI 작업 메뉴를 끈 사람에게는 칸을 두지 않는다.
+  if (task.noteId && !isCandidate(task) && state.snapshot.showExternalAiWork !== false) {
+    item.classList.add('pickable');
+    const pick = element('input', 'agenda-pick');
+    pick.type = 'checkbox';
+    pick.checked = picked.has(task.id);
+    pick.dataset.taskId = task.id;
+    pick.dataset.focusKey = 'pick-' + row.dataset.focusKey;
+    pick.setAttribute('aria-label', '고르기: ' + task.title);
+    pick.addEventListener('change', () => {
+      if (pick.checked && !picked.has(task.id) && picked.size >= PICK_LIMIT) {
+        pick.checked = false;
+        notice(`한 번에 ${PICK_LIMIT}개까지 고를 수 있습니다.`);
+        return;
+      }
+      if (pick.checked) picked.add(task.id); else picked.delete(task.id);
+      renderPickBar();
+    });
+    item.prepend(pick);
+  }
 
   const reference = task.type === '알아 둘 것';
   if (reference || task.type === '할 일' && (!entry || checkable(entry))) {
@@ -925,12 +948,121 @@ function renderAgenda(today) {
   if (pastRefs.length) side.append(past);
   content.append(now,side);
   $('agenda').replaceChildren(element('h2','agenda-heading','업무 목록'),content);
+  renderPickBar();
 }
+
+// 고른 쪽지가 있을 때만 목록 아래에 한 줄: "N개 선택 · 프로젝트로 보내기 · 해제".
+function renderPickBar() {
+  const agenda = $('agenda');
+  const known = new Set(state.snapshot.showExternalAiWork === false ? [] : state.snapshot.tasks.map(task => task.id));
+  for (const id of picked) if (!known.has(id)) picked.delete(id);
+  for (const pick of agenda.querySelectorAll('.agenda-pick')) pick.checked = picked.has(pick.dataset.taskId);
+  agenda.classList.toggle('picking', picked.size > 0);
+  // 고르기 칸 자리는 모든 줄에 같이 두어 제목 열이 어긋나지 않게 한다.
+  agenda.classList.toggle('pick-on', state.snapshot.showExternalAiWork !== false);
+  agenda.querySelector('.agenda-pickbar')?.remove();
+  if (!picked.size) return;
+  const bar = element('div', 'agenda-pickbar');
+  bar.setAttribute('role', 'region');
+  bar.setAttribute('aria-label', '고른 쪽지');
+  const send = button('button small primary', '프로젝트로 보내기');
+  send.dataset.focusKey = 'pick-send';
+  send.addEventListener('click', openPickProject);
+  const clear = button('button small', '해제');
+  clear.dataset.focusKey = 'pick-clear';
+  clear.addEventListener('click', () => { picked.clear(); renderPickBar(); });
+  bar.append(element('span', null, picked.size + '개 선택'), send, clear);
+  agenda.append(bar);
+}
+
+let pickProject = null;
+async function loadPickProjects(remembered) {
+  const session = pickProject;
+  const agent = $('pick-project-agent').value;
+  const select = $('pick-project-folder');
+  session.folder = '';
+  select.replaceChildren(new Option('불러오는 중…', ''));
+  renderPickProject();
+  const [list, status] = await Promise.allSettled([api.listWorkProjects(agent), api.projectAgentStatus()]);
+  if (pickProject !== session || $('pick-project-agent').value !== agent) return;
+  const projects = list.status === 'fulfilled' ? list.value : [];
+  session.installed = status.status === 'fulfilled' ? status.value[agent] : undefined;
+  const previous = remembered || session.folders[agent] || state.snapshot.workProjectFolder || '';
+  if (previous && !projects.some(item => item.folder === previous)) {
+    projects.push({ name: previous.split(/[\\/]/).filter(Boolean).pop() || '선택한 프로젝트', folder: previous });
+  }
+  select.replaceChildren(new Option('프로젝트 선택', ''), ...projects.map(({ name, folder }) => new Option(name, folder)), new Option('다른 폴더 고르기…', 'browse'));
+  select.value = previous;
+  session.folder = select.value;
+  renderPickProject();
+}
+
+function renderPickProject() {
+  const session = pickProject;
+  if (!session) return;
+  const claude = $('pick-project-agent').value === 'claude';
+  $('pick-project-heading').textContent = `쪽지 ${session.ids.length}개를 프로젝트로 보내기`;
+  $('pick-project-send').textContent = claude ? 'Claude Code에서 시작' : 'Codex 새 채팅 열기';
+  $('pick-project-send').disabled = session.busy || !session.folder || session.installed === false;
+  $('pick-project-agent').disabled = $('pick-project-folder').disabled = $('pick-project-intent').readOnly = session.busy;
+  if (session.installed === false) setMessage('pick-project-status', (claude ? 'Claude Code' : 'Codex 데스크톱') + ' 실행 앱을 찾지 못했습니다. 설정 → 에이전트에서 설치 안내를 확인해 주세요.', true);
+}
+
+function openPickProject() {
+  if (!picked.size) return;
+  pickProject = { ids: [...picked], folders: {}, busy: false };
+  $('pick-project-intent').value = '';
+  try { $('pick-project-agent').value = localStorage.getItem('calendar-project-agent') === 'claude' ? 'claude' : 'codex'; } catch {}
+  setMessage('pick-project-status', '');
+  $('pick-project-dialog').showModal();
+  void loadPickProjects();
+}
+
+$('pick-project-agent').addEventListener('change', () => { setMessage('pick-project-status', ''); void loadPickProjects(); });
+$('pick-project-folder').addEventListener('change', async () => {
+  const session = pickProject;
+  const select = $('pick-project-folder');
+  const agent = $('pick-project-agent').value;
+  if (select.value !== 'browse') {
+    session.folder = session.folders[agent] = select.value;
+    renderPickProject();
+    return;
+  }
+  select.value = session.folder;
+  const folder = await api.pickWorkProject().catch(error => { setMessage('pick-project-status', error.message, true); return null; });
+  if (!folder || pickProject !== session) return;
+  session.folders[agent] = folder;
+  await loadPickProjects(folder);
+});
+$('pick-project-cancel').addEventListener('click', () => $('pick-project-dialog').close());
+$('pick-project-dialog').addEventListener('close', () => { pickProject = null; });
+$('pick-project-send').addEventListener('click', async () => {
+  const session = pickProject;
+  if (!session || session.busy) return;
+  const agent = $('pick-project-agent').value;
+  session.busy = true;
+  setMessage('pick-project-status', '쪽지와 첨부를 프로젝트에 복사하고 있습니다.');
+  renderPickProject();
+  try {
+    const result = await api.startWorkProjectBatch(session.ids, { agent, folder: session.folder, instruction: $('pick-project-intent').value });
+    try { localStorage.setItem('calendar-project-agent', agent); } catch {}
+    if (pickProject !== session) return;
+    $('pick-project-dialog').close();
+    picked.clear();
+    renderPickBar();
+    notice(result.message);
+  } catch (error) {
+    if (pickProject === session) setMessage('pick-project-status', error.message, true);
+  } finally {
+    session.busy = false;
+    renderPickProject();
+  }
+});
 
 function setCalendarMode(agenda) {
   if (agenda) {
     $('calendar-view-settings').open = false;
-    $('batch-open').before($('add-today'));
+    $('calendar-view-settings').before($('add-today'));
   } else {
     $('work-list-actions').append($('add-today'));
   }
@@ -1250,7 +1382,6 @@ function renderMonth() {
 
 // 하루 전체 보기 창. 항목을 누르면 자세히가 열리고 창은 닫힌다.
 function showDayItems(date, dayTasks, today) {
-  $('day-batch').dataset.date = key(date);
   $('day-heading').textContent = dateLabel.format(date);
   const list = element('div', 'day-dialog-items');
   for (const { task, entry, index, dupes } of dayTasks) {
