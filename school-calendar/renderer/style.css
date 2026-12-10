@@ -121,6 +121,14 @@ button:disabled { cursor: default; opacity: .5; }
 .agenda-section h3 { margin:0; padding:0 0 7px; border-bottom:2px solid var(--rule-strong); color:var(--ink); font-size:17px; }
 .agenda-section h3 small { margin-inline-start:10px; color:var(--ink-2); font-size:13px; font-weight:400; }
 .agenda-item { display:flex; align-items:center; gap:8px; border-bottom:1px solid var(--rule); }
+/* 여러 쪽지 고르기(12/10 "간결하게"): 왼쪽 여백의 칸은 줄에 마우스를 올리거나 하나라도 고르면 보인다. */
+#agenda.pick-on .agenda-item { position:relative; padding-inline-start:24px; }
+.agenda-pick { position:absolute; inset-inline-start:4px; top:50%; width:15px; height:15px; margin:-7.5px 0 0; opacity:0; cursor:pointer; accent-color:var(--ink); }
+.agenda-item:hover .agenda-pick,.agenda-pick:focus-visible,.agenda-pick:checked,#agenda.picking .agenda-pick { opacity:1; }
+.agenda-pickbar { position:sticky; bottom:0; z-index:2; display:flex; align-items:center; gap:8px; margin-top:12px; padding:8px 10px; border:1px solid var(--ink); background:var(--sheet); }
+.agenda-pickbar span { flex:1; font-size:14px; }
+#pick-project-dialog { width: min(460px, calc(100% - 32px)); }
+#pick-project-intent { width:100%; box-sizing:border-box; margin:4px 0 10px; font:inherit; }
 .agenda-row { display:flex; flex:1; min-width:0; gap:14px; align-items:baseline; padding:11px 4px; text-align:left; border:0; background:transparent; color:var(--ink); font:inherit; cursor:pointer; }
 .agenda-item:hover,.agenda-item:has(.agenda-row[aria-pressed="true"]) { background:var(--selected); }
 .agenda-caption { flex:0 0 clamp(65px, 20vw, 98px); font-size:13px; color:var(--ink-2); }
@@ -647,34 +655,6 @@ dialog h2 { font-size: 16px; padding-bottom: 6px; border-bottom: 2px solid var(-
 .attachment-summary-retry { justify-self: start; }
 .attachment-summary-evidence { color: var(--ink-2); font-size: 13px; }
 .attachment-summary-status.error { color: var(--red); }
-#batch-dialog { width: min(800px, calc(100% - 24px)); overflow: hidden; }
-#batch-dialog .dialog-body { display: flex; flex-direction: column; max-height: calc(100vh / var(--zoom, 1) - 26px); min-height: 0; gap: 12px; }
-.batch-range { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.batch-range .calendar-mode { margin: 0; }
-.batch-select-all { margin-inline-start: auto; font-size: 13px; }
-#batch-rows { min-height: 0; overflow-y: auto; scrollbar-gutter: stable; }
-.batch-day-heading { margin: 0; padding: 5px 8px; background: var(--hover); color: var(--ink); font-size: 13px; }
-.batch-day + .batch-day { margin-top: 12px; }
-.batch-row { display: grid; grid-template-columns: 20px minmax(0, 1fr) minmax(126px, auto) 72px 88px; align-items: center; gap: 8px; padding: 7px 8px; border-bottom: 1px solid var(--rule); }
-.batch-row input[type="checkbox"] { width: 15px; height: 15px; margin: 0; accent-color: var(--ink); }
-.batch-title { padding: 0; text-align: start; border: 0; background: none; color: var(--ink); font: inherit; line-height: 1.35; overflow-wrap: anywhere; cursor: pointer; }
-.batch-title:hover { text-decoration: underline; }
-.batch-kind { display: block; margin-top: 2px; color: var(--ink-2); font-size: 11px; }
-.batch-dates { display: grid; gap: 4px; min-width: 0; }
-.batch-row input:not([type="checkbox"]), .batch-row select, #batch-date { font: inherit; font-size: 13px; min-height: 30px; min-width: 0; border: 1px solid var(--rule-strong); border-radius: 4px; padding: 3px 5px; color: var(--ink); background: var(--sheet); }
-.batch-row [data-field="time"] { width: 100%; grid-column: 4; }
-.batch-status { min-width: 0; grid-column: 5; }
-.batch-actions { flex-wrap: wrap; }
-#batch-complete { margin-inline-end: auto; }
-#batch-message { margin: 0; }
-@media (max-width: 620px) {
-  #batch-dialog .dialog-body { padding: 12px; gap: 10px; }
-  .batch-row { grid-template-columns: 15px minmax(115px, 1.6fr) minmax(56px, .75fr) minmax(73px, 1fr); gap: 5px; }
-  .batch-title { grid-column: 2 / -1; }
-  .batch-dates { grid-column: 2; }
-  .batch-row [data-field="time"] { grid-column: 3; }
-  .batch-status { grid-column: 4; }
-}
 .check-field { display: flex; align-items: center; gap: 6px; font-weight: 700; }
 .check-field input { width: 15px; height: 15px; accent-color: var(--ink); }
 .ai-settings, .ai-key-options { display: grid; gap: 8px; }

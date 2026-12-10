@@ -240,7 +240,7 @@
     }
     view.lessons = lessons;
     try { localStorage.setItem('calendar-main-tab', lessons ? 'lesson' : 'work'); } catch {}
-    // 수업은 월간 달력으로만 본다. 목록 보기·묶어서 편집·업무 추가는 업무 탭에서.
+    // 수업은 월간 달력으로만 본다. 목록 보기·업무 추가는 업무 탭에서.
     if (lessons && !$('agenda').hidden) setCalendarMode(false);
     workTab.setAttribute('aria-pressed', String(!lessons));
     lessonTab.setAttribute('aria-pressed', String(lessons));
@@ -248,7 +248,6 @@
     tourRestart.hidden = !lessons;
     $('add-today').hidden = lessons;
     document.querySelector('.calendar-mode').hidden = lessons;
-    $('batch-open').hidden = lessons;
     renderMonth();
     if (lessons && !tourSeen) startTour();
   }

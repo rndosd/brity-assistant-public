@@ -10,7 +10,7 @@ const { CalendarStore, CalendarError } = require('./store');
 const { McpShare, MCP_IDENTITIES } = require('./mcp-share');
 const { NoteWork } = require('./note-work');
 const { polishReply } = require('./reply-draft');
-const { openProjectHandoff, listWorkProjects } = require('./project-handoff');
+const { openProjectHandoff, openProjectBatchHandoff, listWorkProjects } = require('./project-handoff');
 const { apiProviders, refineWithProvider, classifierSample } = require('./ai-provider');
 const { buildNoteInput, withMaskingContext, noteActions } = require('./note-text');
 const claudeCli = require('./claude-cli');
@@ -974,7 +974,6 @@ function bindHandlers() {
   });
   bind('memo-register', async input => changed(await store.registerMemo(input)));
   bind('update', async (id, input) => changed(await store.update(id, input)));
-  bind('batch-edit', async changes => { await store.batchEdit(changes); return changed(snapshot()); });
   bind('reference-seen', async (id, seen, revision) => changed(await store.markReferenceSeen(id, seen, revision)));
   bind('candidate-accept', async (id, input) => changed(await store.acceptCandidate(id, input)));
   bind('candidate-apply', async (id, targetId) => changed(await store.applyCandidateChange(id, targetId)));
@@ -1398,7 +1397,7 @@ function bindHandlers() {
     publish();
     return folder;
   });
-  bind('start-work-project', async (id, input) => {
+  const checkWorkProject = async input => {
     if (store.settings.showExternalAiWork === false) throw new CalendarError('설정 → 에이전트에서 ‘AI 작업 메뉴·결과와 AI 박스 보이기’를 켜 주세요.');
     if (input?.agent === 'codex' && !app.getApplicationNameForProtocol('codex://threads/new')) {
       throw new CalendarError('Codex 새 채팅을 열 앱을 찾을 수 없습니다. 설정의 ‘에이전트’에서 설치 안내를 확인해 주세요.');
@@ -1415,6 +1414,18 @@ function bindHandlers() {
       await store.setWorkProjectFolder(folder);
       publish();
     }
+  };
+  bind('start-work-project-batch', async (ids, input) => {
+    await checkWorkProject(input);
+    const result = await openProjectBatchHandoff({
+      store, taskIds: ids, projectDir: input.folder, agent: input.agent, instruction: input.instruction,
+      openExternal: url => shell.openExternal(url)
+    });
+    const sent = `${result.agent === 'codex' ? 'Codex' : 'Claude Code'}로 쪽지 ${result.count}개를 보냈어요.`;
+    return { message: result.skipped.length ? `${sent} 원문 확인 전인 ${result.skipped.length}개는 뺐어요.` : sent };
+  });
+  bind('start-work-project', async (id, input) => {
+    await checkWorkProject(input);
     const { agent } = await openProjectHandoff({
       store, taskId: id, selection: input.attachments, projectDir: input.folder, agent: input.agent, instruction: input.instruction,
       openExternal: url => shell.openExternal(url)

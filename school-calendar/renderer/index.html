@@ -17,7 +17,6 @@
   <script defer src="app.js"></script>
   <script defer src="lessons.js"></script>
   <script defer src="memo-ui.js"></script>
-  <script defer src="batch-edit.js"></script>
 </head>
 <body>
   <!-- 선 아이콘(2026-11-20 사용자): 뜻이 하나로 읽히는 닫기·고치기·복사·폴더만. 색은 글자색, 선 굵기는 스킨이 --icon-stroke로 정한다. -->
@@ -138,7 +137,6 @@
           <div class="meal-pop" id="meal-pop" hidden></div>
         </div>
         <div class="calendar-view-actions">
-          <button type="button" class="button small" id="batch-open">묶어서 편집</button>
           <details id="calendar-view-settings">
             <summary class="button icon-button" aria-label="보기 설정" title="보기 설정"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-view-settings"></use></svg></summary>
             <div class="calendar-view-options">
@@ -883,6 +881,18 @@
       </div>
     </div>
   </dialog>
+  <dialog id="pick-project-dialog" aria-labelledby="pick-project-heading">
+    <div class="dialog-body">
+      <h2 id="pick-project-heading">쪽지를 프로젝트로 보내기</h2>
+      <textarea id="pick-project-intent" rows="3" maxlength="4000" aria-label="맡길 일" placeholder="비워 두면 쪽지마다 할 일과 기한을 정리하고 바로 할 수 있는 것부터 진행합니다."></textarea>
+      <div class="project-selectors">
+        <label class="field">열 앱<select id="pick-project-agent"><option value="codex">Codex</option><option value="claude">Claude Code</option></select></label>
+        <label class="field">프로젝트<select id="pick-project-folder"></select></label>
+      </div>
+      <p class="small-note" id="pick-project-status" role="status" hidden></p>
+      <div class="dialog-actions"><button type="button" class="button" id="pick-project-cancel">취소</button><button type="button" class="button primary" id="pick-project-send">보내기</button></div>
+    </div>
+  </dialog>
   <dialog id="send-dialog" aria-labelledby="send-heading">
     <div class="dialog-body">
       <h2 id="send-heading">이 내용을 AI로 보냅니다</h2>
@@ -974,29 +984,7 @@
       <h2 id="day-heading"></h2>
       <div id="day-items-list"></div>
       <div class="dialog-actions">
-        <button type="button" class="button" id="day-batch">묶어서 편집</button>
         <button type="button" class="button" id="day-close">닫기</button>
-      </div>
-    </div>
-  </dialog>
-  <dialog id="batch-dialog" aria-labelledby="batch-heading">
-    <div class="dialog-body">
-      <h2 id="batch-heading">업무 묶어서 편집</h2>
-      <div class="batch-range">
-        <div class="calendar-mode" role="group" aria-label="편집 범위">
-          <button type="button" id="batch-day" aria-pressed="true" autofocus>하루</button>
-          <button type="button" id="batch-week" aria-pressed="false">일주일</button>
-        </div>
-        <input type="date" id="batch-date" aria-label="기준 날짜">
-        <span class="small-note" id="batch-range-label"></span>
-        <label class="batch-select-all check-field" id="batch-select-all-label" hidden><input type="checkbox" id="batch-select-all">전체 선택</label>
-      </div>
-      <div id="batch-rows"></div>
-      <p class="small-note" id="batch-message" role="status" hidden></p>
-      <div class="dialog-actions batch-actions">
-        <button type="button" class="button" id="batch-complete" disabled>선택 완료·확인</button>
-        <button type="button" class="button" id="batch-close">닫기</button>
-        <button type="button" class="button primary" id="batch-save" disabled>저장</button>
       </div>
     </div>
   </dialog>
