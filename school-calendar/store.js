@@ -1480,6 +1480,14 @@ class CalendarStore {
     return this.tasks.filter(task => task.aiInboxImport === true && task.memoImportId === id).map(task => this.taskView(task));
   }
 
+  // AI가 보낸 할 일과 같은 업무가 이미 있는지: 띄어쓰기를 뺀 제목이 같고, 날짜가 있으면 같은 날짜를 가진 것.
+  hasSimilarTask(title, date) {
+    const name = String(title || '').replace(/\s+/g, '');
+    if (!name) return false;
+    return this.tasks.some(task => task.type !== '없음' && String(task.title || '').replace(/\s+/g, '') === name &&
+      (!date || (task.dates || []).some(entry => entry.date === date || (entry.end && entry.date <= date && date <= entry.end))));
+  }
+
   registerMemo(input, { aiInbox = false } = {}) {
     return this.serialize(async () => {
       const { validateDraft, normalizeProposals } = require('./memo');
@@ -1505,7 +1513,7 @@ class CalendarStore {
           ...(item.kind === '기간' && { end: item.end })
         };
         const dates = model.normalizeDates([entry], item.title, true);
-        const memo = aiInbox ? ['AI 박스 · ' + draft.text, item.note].filter(Boolean).join('\n\n') : draft.text;
+        const memo = aiInbox ? ['AI가 넣음 · ' + draft.text, item.note].filter(Boolean).join('\n\n') : draft.text;
         return { ...newTask(null, item.title, dates), memo: memoValue(memo), memoImportId: draft.id, memoImportHash: fingerprint,
           memoReferenceDate: draft.referenceDate, ...(aiInbox ? { aiInboxImport: true } : {}) };
       });

@@ -3435,7 +3435,6 @@ function sync(snapshot, periodic = false) {
   $('automatic').disabled = !!state.demo || snapshot.aiProvider === 'none' || !!state.savingAutomatic || !!state.testingAi;
   $('automatic').checked = snapshot.automatic;
   renderExternalAiWork(state.detail);
-  window.updateAiInboxVisibility?.();
   renderAiConnected();
   renderCollector();
   renderAutoRefresh();
@@ -4751,7 +4750,7 @@ for (const [id, other] of [['create-period', 'create-clock'], ['create-clock', '
     $('create-time').value = $('create-period').value || $('create-clock').value;
   });
 }
-function showCreate(date, mode = 'direct', incoming = null) {
+function showCreate(date, mode = 'direct') {
   if ($('create-dialog').open) { window.setCreateMode?.(mode);return; }
   $('create-form').reset();
   drawPriority($('create-important'), 0);
@@ -4761,9 +4760,9 @@ function showCreate(date, mode = 'direct', incoming = null) {
   updateCreateEnd();
   updateCreateOptions();
   setMessage('create-error', '');
-  window.prepareCreateDialog?.(mode, incoming);
+  window.prepareCreateDialog?.(mode);
   $('create-dialog').showModal();
-  (incoming ? $('create-heading') : $('create-form').hidden ? $('memo-text') : $('create-title')).focus();
+  ($('create-form').hidden ? $('memo-text') : $('create-title')).focus();
 }
 
 // 업무 추가 창의 더 넣는 날짜 한 줄: 날짜 | 마감·일정 | 이름(비우면 제목) | 지우기.

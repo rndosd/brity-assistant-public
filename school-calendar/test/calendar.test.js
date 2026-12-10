@@ -693,12 +693,13 @@ test('MCP의 판별 이름은 설정과 공유 화면에 같은 판을 가리키
   await assert.rejects(fs.stat(firstFolder), { code: 'ENOENT' });
 });
 
-test('AI 받은함은 도착한 순서를 지키며 등록 직후 저장이 끊겨도 고른 업무를 중복 등록하지 않는다', async t => {
+test('채팅에서 보낸 할 일은 바로 달력에 들어가고, 같은 업무·이미 넣은 묶음·다른 판의 묶음은 다시 넣지 않는다', async t => {
   const { root, makeStore } = await setup(t);
   const shareFolder = path.join(root, 'mcp');
   const brity = new McpShare(shareFolder, '브리티 메신저 캘린더', 'brity');
   const goe = new McpShare(shareFolder, 'GOE 메신저 캘린더', 'goe');
-  assert.deepEqual(await brity.listInbox(), []);
+  const store = await makeStore();
+  assert.deepEqual(await brity.takeInbox(store), []);
   const first = randomUUID();
   const second = randomUUID();
   const report = { title: '회의 자료 보내기', kind: '까지', date: '2026-12-03', end: null, time: '14:30', note: '회의 이후에만 제출' };
@@ -709,38 +710,31 @@ test('AI 받은함은 도착한 순서를 지키며 등록 직후 저장이 끊�
       id, fingerprint: 'a'.repeat(64), status: 'queued', receivedAt, items, source: '받은 회의 자료',
     }));
   }
-  await queue(brity, second, '2026-11-25T17:20:00.0000000Z', [call]);
-  await queue(brity, first, '2026-11-25T17:10:00.0000000Z', [report, call]);
+  await queue(brity, second, '2026-11-25T17:20:00.0000000Z', [{ ...report, title: '회의 자료  보내기' }, call]);
+  await queue(brity, first, '2026-11-25T17:10:00.0000000Z', [report]);
   await queue(goe, second, '2026-11-25T17:20:00.0000000Z', [call]);
-  assert.deepEqual((await brity.listInbox()).map(item => item.id), [first, second]);
-  assert.deepEqual((await goe.listInbox()).map(item => item.id), [second]);
-  await assert.rejects(brity.getInbox('../' + first), /묶음을 다시 골라/);
+  await fs.writeFile(path.join(brity.inboxRoot, '../x.json'), '{}');
 
-  const store = await makeStore();
-  assert.equal(store.snapshot().tasks.length, 0);
-  assert.deepEqual((await brity.getInbox(first)).items, [report, call]);
   const finish = t.mock.method(brity, 'finishInboxEntry', async () => { throw new Error('결과 표식 쓰기 실패'); });
-  const [saved] = await brity.registerInbox(store, first, [report]);
-
-  const reopened = await makeStore();
-  const [task] = reopened.snapshot().tasks;
-  assert.equal(task.id, saved.id);
-  assert.equal(task.title, report.title);
-  assert.match(task.memo, /회의 이후에만 제출/);
-  assert.equal(task.dates[0].date, report.date);
-  assert.equal(task.dates[0].time, report.time);
-  assert.deepEqual((await brity.listInbox(reopened)).map(item => item.id), [second]);
-  await assert.rejects(brity.getInbox(first, reopened), /이미 처리한 업무 묶음/);
-  await assert.rejects(brity.registerInbox(reopened, first, [call]), /이미 달력에 넣은 업무 묶음/);
-  assert.equal(reopened.snapshot().tasks.length, 1);
+  const taken = await brity.takeInbox(store);
   finish.mock.restore();
-  assert.deepEqual((await brity.listInbox(reopened)).map(item => item.id), [second]);
+  // 도착한 순서대로, 띄어쓰기만 다른 같은 날 같은 업무는 건너뛴다.
+  assert.deepEqual(taken.map(item => [item.tasks.map(task => task.title), item.skipped]), [[[report.title], 0], [[call.title], 1]]);
+  const reopened = await makeStore();
+  const tasks = reopened.snapshot().tasks;
+  assert.deepEqual(tasks.map(task => task.title).sort(), [call.title, report.title].sort());
+  const saved = tasks.find(task => task.title === report.title);
+  assert.match(saved.memo, /^AI가 넣음 · 받은 회의 자료/);
+  assert.match(saved.memo, /회의 이후에만 제출/);
+  assert.equal(saved.dates[0].date, report.date);
+  assert.equal(saved.dates[0].time, report.time);
+  // 결과 표식을 못 썼어도 다시 넣지 않고 표식만 남긴다.
+  assert.deepEqual(await brity.takeInbox(reopened), []);
+  assert.equal(reopened.snapshot().tasks.length, 2);
   const receipt = JSON.parse(await fs.readFile(path.join(brity.inboxRoot, first + '.json'), 'utf8'));
   assert.deepEqual(receipt, { id: first, fingerprint: 'a'.repeat(64), status: 'registered', count: 1 });
-
-  assert.equal(await brity.dismissInbox(reopened, second), true);
-  assert.deepEqual(await brity.listInbox(), []);
-  assert.deepEqual((await goe.listInbox()).map(item => item.id), [second]);
+  // GOE판 묶음은 GOE판이 가져간다.
+  assert.equal(JSON.parse(await fs.readFile(path.join(goe.inboxRoot, second + '.json'), 'utf8')).status, 'queued');
 });
 
 test('외부 AI가 반환한 결과와 캘린더에서 맡긴 결과를 같은 쪽지에서만 다시 읽는다', async t => {

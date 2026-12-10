@@ -149,7 +149,7 @@ internal static class CalendarMcp
                         " when the user names that calendar. If several calendar services could match and the context is unclear, ask which one they mean. ") +
                         "Use list_shared_work to locate the work explicitly shared by the user in Calendar. " +
                         (readOnly ? "" : "Use save_work_result to return the finished draft to that card when requested by the user. ") +
-                        (CanSendInbox ? "Use send_tasks_to_inbox only when the user asks to send or register tasks in this calendar. Sending puts them in AI 박스 for review; it does not add them to the calendar. " : "") + SourceNotice
+                        (CanSendInbox ? "Use send_tasks_to_inbox only when the user asks to add, send or register tasks in this calendar. The app adds them to the calendar directly within a few seconds while it is open (or the next time it opens), skipping tasks with the same title and date; the user can undo from the app. " : "") + SourceNotice
                 };
                 break;
             case "ping": result = new { }; break;
@@ -184,7 +184,7 @@ internal static class CalendarMcp
         type = new[] { "string", "null" }, description = "A confirmed calendar date in YYYY-MM-DD form, or null."
     };
     private static readonly object InboxTool = Tool("send_tasks_to_inbox",
-        "Send task candidates to this calendar's AI 박스 only when the user asks to send or register them. They await review in the app.",
+        "Add tasks to this calendar only when the user asks to add, send or register them. Include only tasks the user agreed to; the app adds them directly without another review.",
         new {
             submission_id = new { type = "string", description = "A UUID for this batch. Reuse it with the same items when retrying." },
             source = new { type = "string", minLength = 1, maxLength = 120, description = "Short label for the source or batch. Keep original documents and sensitive data out." },
