@@ -8,6 +8,7 @@ const os = require('node:os');
 const { pathToFileURL, fileURLToPath } = require('node:url');
 const { CalendarStore, CalendarError } = require('./store');
 const { McpShare, MCP_IDENTITIES } = require('./mcp-share');
+const { McpClients } = require('./mcp-clients');
 const { NoteWork } = require('./note-work');
 const { polishReply } = require('./reply-draft');
 const { openProjectHandoff, openProjectBatchHandoff, listWorkProjects } = require('./project-handoff');
@@ -1456,6 +1457,16 @@ function bindHandlers() {
       claude: claudeCli.findClaude(store.settings.claudeExecutable)
     } : undefined;
     clipboard.writeText(await mcpShare.setup(format, executables));
+  });
+  // Codex·Claude Code에 앱이 직접 등록(12/10). 상태 확인은 등록을 바꾸지 않는다.
+  const mcpClients = () => new McpClients(mcpShare.clientTarget(), {
+    codex: store.settings.codexExecutable || codexCli.installedPath(),
+    claude: claudeCli.findClaude(store.settings.claudeExecutable)
+  });
+  bind('mcp-clients-status', () => mcpClients().status());
+  bind('mcp-clients-connect', async () => {
+    await mcpShare.checkBridge();
+    return mcpClients().connect();
   });
   bind('agent-work-start', (id, input) => {
     if (['downloading', 'installing'].includes(update.status)) throw new CalendarError('업데이트가 끝난 뒤 AI에 맡겨 주세요.');

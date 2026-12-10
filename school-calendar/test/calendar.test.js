@@ -672,7 +672,7 @@ test('MCP의 판별 이름은 설정과 공유 화면에 같은 판을 가리키
     const copy = await bridge.setup('ai-request');
     const invocation = "'" + command.replaceAll("'", "''") + "' '" + arg + "'";
     assert.ok(copy.includes(`codex mcp add ${name} -- ${invocation}`));
-    assert.ok(copy.includes(`claude mcp add --scope local --transport stdio ${name} -- ${invocation}`));
+    assert.ok(copy.includes(`claude mcp add --scope user --transport stdio ${name} -- ${invocation}`));
     assert.ok(copy.includes(bridge.calendarName));
     assert.equal(check.mock.callCount(), 4);
   }
