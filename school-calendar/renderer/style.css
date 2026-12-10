@@ -74,9 +74,6 @@ button:disabled { cursor: default; opacity: .5; }
 .connection .small-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .connection strong { font-size: 12.5px; white-space: nowrap; }
 .header-actions { display: flex; gap: 4px; margin-left: auto; }
-.ai-inbox-button { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
-.ai-inbox-button svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-.ai-inbox-button .badge { font-variant-numeric: tabular-nums; }
 /* 의견 보내기(2026-11-15): 단추 바로 아래 작은 칸. 창을 덮지 않고, 바깥을 누르거나 Esc로 닫으면 쓴 글은 남는다. */
 .feedback-pop { position: absolute; right: 12px; top: calc(100% + 4px); z-index: 60; width: min(320px, calc(100% - 24px)); word-break: keep-all; overflow-wrap: anywhere; display: grid; gap: 8px; padding: 12px; border: 1px solid var(--ink); background: var(--sheet); color: var(--ink); box-shadow: 0 6px 18px #1f1d1a26; }
 .feedback-pop textarea { width: 100%; min-height: 96px; resize: vertical; font: inherit; font-size: 13px; line-height: 1.5; padding: 8px; border: 1px solid var(--rule); background: var(--sheet); color: var(--ink); }
@@ -739,10 +736,11 @@ dialog h2 { font-size: 16px; padding-bottom: 6px; border-bottom: 2px solid var(-
 .mcp-setup .mcp-section { margin-top: 9px; }
 .mcp-setup select { width: 100%; min-width: 0; }
 .notice { position: fixed; z-index: 5; bottom: 14px; right: 14px; max-width: calc(100vw - 28px); padding: 7px 12px; background: var(--ink); color: var(--sheet); }
-#processing-undo:not([hidden]) { display: flex; align-items: center; gap: 10px; }
-#processing-undo:not([hidden]) + .notice { bottom: 68px; }
-#processing-undo-button { min-height: 28px; padding: 2px 8px; border: 1px solid currentColor; border-radius: 5px; background: transparent; color: inherit; white-space: nowrap; cursor: pointer; }
-#processing-undo-button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+#processing-undo:not([hidden]), #ai-added:not([hidden]) { display: flex; align-items: center; gap: 10px; }
+#processing-undo:not([hidden]) + .notice, #ai-added:not([hidden]) + .notice { bottom: 68px; }
+#processing-undo:not([hidden]) ~ #ai-added { bottom: 68px; }
+#processing-undo-button, #ai-added-undo { min-height: 28px; padding: 2px 8px; border: 1px solid currentColor; border-radius: 5px; background: transparent; color: inherit; white-space: nowrap; cursor: pointer; }
+#processing-undo-button:focus-visible, #ai-added-undo:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 
 /* 확대 배율을 반영한 창 너비에 맞춰 자세히를 옆에 띄우거나 화면 전체에 연다. */
 .narrow #detail-divider {
@@ -1114,16 +1112,6 @@ dialog h2 { font-size: 16px; padding-bottom: 6px; border-bottom: 2px solid var(-
 .google-points { margin: 6px 0 10px; padding-left: 18px; display: grid; gap: 4px; }
 .google-state { margin: 4px 0 8px; }
 
-#ai-inbox-dialog { width: min(460px, calc(100% - 24px)); max-height: calc(100vh / var(--zoom, 1) - 24px); overflow: auto; }
-#ai-inbox-dialog h2, #ai-inbox-status { margin: 0; }
-#ai-inbox-batches { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--rule); }
-#ai-inbox-batches li { border-bottom: 1px solid var(--rule); }
-.ai-inbox-pick { display: grid; justify-content: stretch; text-align: left; gap: 4px; width: 100%; padding: 10px 8px; overflow-wrap: anywhere; white-space: normal; border: 0; background: transparent; }
-.ai-inbox-pick:hover { background: var(--hover); }
-.ai-inbox-pick .small-note { font-variant-numeric: tabular-nums; }
-.memo-inbox-meta { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
-#memo-inbox-source, .memo-inbox-note { min-width: 0; overflow-wrap: anywhere; }
-.memo-inbox-note-field { grid-column: 1 / -1; }
 #create-dialog { width: min(680px, calc(100% - 24px)); max-height: calc(100vh / var(--zoom, 1) - 24px); overflow: auto; container-type: inline-size; }
 #create-dialog form { display: grid; gap: 14px; }
 #create-dialog h2, #create-dialog h3, #create-dialog p { margin: 0; }
@@ -1160,8 +1148,6 @@ dialog h2 { font-size: 16px; padding-bottom: 6px; border-bottom: 2px solid var(-
 }
 @media (max-width: 520px) {
   .memo-proposal-head { gap: 7px; }
-  [data-create-inbox="true"] .memo-proposal-head { grid-template-columns: 18px minmax(0, 1fr); }
-  [data-create-inbox="true"] .memo-date-toggle { grid-column: 2; justify-self: start; }
   .memo-date-toggle { max-width: 128px; padding: 5px; }
   .memo-proposal-dates { grid-template-columns: minmax(0, 1fr); }
 }

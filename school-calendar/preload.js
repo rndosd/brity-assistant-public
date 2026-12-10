@@ -119,10 +119,7 @@ contextBridge.exposeInMainWorld('calendar', {
   mcpRevoke: id => invoke('calendar:mcp-revoke', id),
   mcpOpen: id => invoke('calendar:mcp-open', id),
   mcpCopySetup: format => invoke('calendar:mcp-copy-setup', format),
-  aiInboxList: () => invoke('calendar:ai-inbox-list'),
-  aiInboxRead: id => invoke('calendar:ai-inbox-read', id),
-  aiInboxRegister: (id, items) => invoke('calendar:ai-inbox-register', id, items),
-  aiInboxDismiss: id => invoke('calendar:ai-inbox-dismiss', id),
+  aiInboxTake: () => invoke('calendar:ai-inbox-take'),
   delegateAgentWork: (id, input) => invoke('calendar:agent-work-start', id, input),
   noteAgentWork: id => invoke('calendar:agent-work-state', id),
   onAgentWorkChanged: callback => {

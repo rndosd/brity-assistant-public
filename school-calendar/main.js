@@ -1386,7 +1386,7 @@ function bindHandlers() {
     return listWorkProjects(agent);
   });
   bind('pick-work-project', async () => {
-    if (store.settings.showExternalAiWork === false) throw new CalendarError('설정 → 에이전트에서 ‘AI 작업 메뉴·결과와 AI 박스 보이기’를 켜 주세요.');
+    if (store.settings.showExternalAiWork === false) throw new CalendarError('설정 → 에이전트에서 ‘AI 작업 메뉴·결과 보이기’를 켜 주세요.');
     const { canceled, filePaths } = await dialog.showOpenDialog(window, {
       title: 'AI 업무를 시작할 프로젝트 폴더', defaultPath: store.settings.workProjectFolder, properties: ['openDirectory']
     });
@@ -1398,7 +1398,7 @@ function bindHandlers() {
     return folder;
   });
   const checkWorkProject = async input => {
-    if (store.settings.showExternalAiWork === false) throw new CalendarError('설정 → 에이전트에서 ‘AI 작업 메뉴·결과와 AI 박스 보이기’를 켜 주세요.');
+    if (store.settings.showExternalAiWork === false) throw new CalendarError('설정 → 에이전트에서 ‘AI 작업 메뉴·결과 보이기’를 켜 주세요.');
     if (input?.agent === 'codex' && !app.getApplicationNameForProtocol('codex://threads/new')) {
       throw new CalendarError('Codex 새 채팅을 열 앱을 찾을 수 없습니다. 설정의 ‘에이전트’에서 설치 안내를 확인해 주세요.');
     }
@@ -1433,21 +1433,11 @@ function bindHandlers() {
     return { message: agent === 'codex' ? 'Codex 새 채팅에서 내용을 확인하고 전송하세요.'
       : '선택한 프로젝트에서 Claude Code 터미널을 시작했습니다.' };
   });
-  const requireAiInbox = () => {
-    if (store.settings.showExternalAiWork === false) throw new CalendarError('설정 → 에이전트에서 ‘AI 작업 메뉴·결과와 AI 박스 보이기’를 켜 주세요.');
-  };
-  bind('ai-inbox-list', () => store.settings.showExternalAiWork === false ? [] : mcpShare.listInbox(store));
-  bind('ai-inbox-read', id => {
-    requireAiInbox();
-    return mcpShare.getInbox(id, store);
-  });
-  bind('ai-inbox-register', async (id, items) => {
-    requireAiInbox();
-    return changed(await mcpShare.registerInbox(store, id, items));
-  });
-  bind('ai-inbox-dismiss', id => {
-    requireAiInbox();
-    return mcpShare.dismissInbox(store, id);
+  // 채팅에서 MCP로 보낸 할 일은 사용자가 그 채팅에서 정해 보낸 것이라 확인 없이 바로 넣는다(12/10).
+  bind('ai-inbox-take', async () => {
+    const results = await mcpShare.takeInbox(store);
+    if (results.some(result => result.tasks.length)) publish();
+    return results.map(({ source, tasks, skipped }) => ({ source, skipped, tasks: tasks.map(task => ({ id: task.id, title: task.title })) }));
   });
   bind('mcp-share', (id, attachments) => mcpShare.publish(store, id, attachments));
   bind('mcp-revoke', id => mcpShare.revoke(id));

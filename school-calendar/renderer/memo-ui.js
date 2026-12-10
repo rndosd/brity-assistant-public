@@ -4,17 +4,7 @@
   const dialog = $('create-dialog');
   const text = $('memo-text');
   const draftKey = 'calendar-memo-draft';
-  const flow = { phase: 'editing', draft: null, incoming: null, items: [], request: 0, sourceOpen: true, manualState: 'idle' };
-  const inbox = $('ai-inbox-dialog');
-  const inboxButton = $('ai-inbox-open');
-  let inboxRequest;
-  let inboxSignature;
-  let openingBatch = false;
-  let inboxPoll;
-  const inboxEnabled = () => state.snapshot.showExternalAiWork !== false;
-  const receivedTime = new Intl.DateTimeFormat('ko-KR', {
-    timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit'
-  });
+  const flow = { phase: 'editing', draft: null, items: [], request: 0, sourceOpen: true, manualState: 'idle' };
   const today = () => new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
   const newDraft = value => ({ id: crypto.randomUUID(), text: value, referenceDate: today() });
   const shortDate = value => value ? value.slice(5).replace('-', '/') : '날짜 정하기';
@@ -37,25 +27,23 @@
     const busy = phase === 'polishing' || saving;
     const reviewing = flow.items.length > 0;
     text.disabled = phase === 'saving';
-    $('memo-source').hidden = !!flow.incoming || (reviewing && !flow.sourceOpen);
-    $('memo-edit-source').hidden = !!flow.incoming || !reviewing;
+    $('memo-source').hidden = reviewing && !flow.sourceOpen;
+    $('memo-edit-source').hidden = !reviewing;
     $('memo-edit-source').disabled = busy;
     $('memo-edit-source').textContent = flow.sourceOpen ? '원문 접기' : '원문 고치기';
     $('memo-edit-source').setAttribute('aria-expanded', String(flow.sourceOpen));
-    $('memo-polish').hidden = !!flow.incoming || (reviewing && !flow.sourceOpen);
+    $('memo-polish').hidden = reviewing && !flow.sourceOpen;
     $('memo-polish').disabled = busy || !text.value.trim();
     $('memo-polish').textContent = phase === 'polishing' ? '다듬는 중…' : reviewing ? '다시 다듬기' : 'AI로 다듬기';
     $('memo-register').hidden = phase !== 'review' && phase !== 'saving';
     $('memo-register').disabled = busy || !flow.items.some(item => item.selected);
     $('memo-register').textContent = phase === 'saving' ? '넣는 중…' : '달력에 넣기';
     $('memo-close').disabled = saving;
-    $('memo-dismiss-inbox').hidden = !flow.incoming;
-    $('memo-dismiss-inbox').disabled = busy;
     $('create-cancel').disabled = saving;
     $('create-mode-memo').disabled = saving;
     $('create-mode-direct').disabled = saving;
     $('memo-preview').hidden = !reviewing;
-    $('memo-result-heading').hidden = !!flow.incoming || !reviewing;
+    $('memo-result-heading').hidden = !reviewing;
     dialog.setAttribute('aria-busy', String(busy));
     for (const card of $('memo-preview').children) updateCard(card);
   }
@@ -82,8 +70,6 @@
     for (const other of $('memo-preview').children) {
       const show = other === card && open;
       other.querySelector('.memo-proposal-dates').hidden = !show;
-      const preview = other.querySelector('.memo-inbox-note');
-      if (preview) preview.hidden = show || !preview.textContent;
       other.querySelector('.memo-date-toggle').setAttribute('aria-expanded', String(show));
     }
   }
@@ -98,7 +84,7 @@
       title.setAttribute('aria-label', `${index + 1}번 업무 제목`);
       title.value = item.title;title.maxLength = 180;title.required = true;
       const toggle = button('memo-date-toggle', dateSummary(item));
-      toggle.setAttribute('aria-label', `${index + 1}번 업무 ${flow.incoming ? '날짜·조건' : '날짜'} 고치기`);
+      toggle.setAttribute('aria-label', `${index + 1}번 업무 날짜 고치기`);
       toggle.setAttribute('aria-expanded', 'false');
       toggle.setAttribute('aria-controls', `memo-dates-${index}`);
       const row = element('div', 'memo-proposal-dates');row.id = `memo-dates-${index}`;row.hidden = true;
@@ -113,21 +99,10 @@
       const end = field(row, '끝 날짜', 'end', element('input'));end.type = 'date';end.min = item.date || '0001-01-01';end.max = '9999-12-31';end.required = true;end.value = item.end || '';
       const time = field(row, '시간·교시', 'time', element('input'));time.maxLength = 12;time.placeholder = '선택';time.value = item.time;
       card.append(row);
-      let notePreview;
-      if (flow.incoming) {
-        const note = field(row, '조건·메모', 'note', element('textarea'));
-        note.rows = 2;
-        note.maxLength = 500;
-        note.value = item.note;
-        note.closest('label').classList.add('memo-inbox-note-field');
-        notePreview = element('p', 'memo-check-note memo-inbox-note', item.note);
-        notePreview.hidden = !item.note;
-        card.append(notePreview);
-      } else if (item.note) card.append(element('p', 'memo-check-note', item.note));
+      if (item.note) card.append(element('p', 'memo-check-note', item.note));
       card.addEventListener('input', event => {
         const name = event.target.dataset.field;if (!name) return;
         item[name] = event.target.value;
-        if (name === 'note' && notePreview) notePreview.textContent = item.note;
         if (name === 'kind') {
           if (item.kind === '기한 없음') { item.date = null;item.end = null;item.time = '';date.value = '';end.value = '';time.value = ''; }
           else if (item.kind !== '기간') { item.end = null;end.value = ''; }
@@ -155,24 +130,7 @@
     }
     if (rememberMode) try { localStorage.setItem('calendar-create-mode', mode); } catch {}
   }
-  window.prepareCreateDialog = (requested, incoming) => {
-    flow.incoming = incoming;
-    $('create-heading').textContent = incoming ? '받은 업무 확인' : '업무 추가';
-    $('create-mode-tabs').hidden = !!incoming;
-    $('memo-close').textContent = incoming ? 'AI 박스으로' : '닫기';
-    dialog.dataset.createInbox = String(!!incoming);
-    $('memo-inbox-meta').hidden = !incoming;
-    $('memo-inbox-source').textContent = incoming?.source || '';
-    if (incoming) {
-      flow.draft = null;
-      text.value = '';
-      flow.request++;
-      flow.items = incoming.items.map(item => ({ ...item, selected: true }));
-      setMode('memo', false);
-      drawPreview();
-      setMessage('memo-status', '날짜와 조건을 확인하고 달력에 넣을 업무를 골라 주세요.');
-      return;
-    }
+  window.prepareCreateDialog = requested => {
     let saved;try { saved = JSON.parse(localStorage.getItem(draftKey)); } catch {}
     flow.draft = saved && typeof saved.text === 'string' && saved.text.length <= 4000 && typeof saved.id === 'string' && typeof saved.referenceDate === 'string' ? saved : newDraft('');
     text.value = flow.draft.text;flow.items = [];flow.request++;flow.sourceOpen = true;
@@ -225,106 +183,63 @@
     if (!items.length) return;
     setPhase('saving');setMessage('memo-status', '');
     try {
-      const tasks = flow.incoming ? await api.aiInboxRegister(flow.incoming.id, items) : await api.memoRegister({ draft: flow.draft, items });
-      if (!flow.incoming) { flow.draft = newDraft('');text.value = '';flow.items = [];remember(); }
+      const tasks = await api.memoRegister({ draft: flow.draft, items });
+      flow.draft = newDraft('');text.value = '';flow.items = [];remember();
       dialog.close();
       notice(`${tasks.length}개 업무를 달력에 넣었습니다.`);
 
     } catch (error) { setPhase('review');setMessage('memo-status', error.message, true); }
   });
-  $('memo-dismiss-inbox').addEventListener('click', async () => {
-    if (!flow.incoming || flow.phase !== 'review' || !window.confirm('이 묶음을 AI 박스에서 빼시겠어요?')) return;
-    setPhase('saving');
-    try {
-      await api.aiInboxDismiss(flow.incoming.id);
-      dialog.close();
-      notice('AI 박스에서 이 묶음을 뺐습니다.');
-    } catch (error) { setPhase('review');setMessage('memo-status', error.message, true); }
+  // 채팅(MCP)에서 보낸 할 일은 사용자가 그 채팅에서 정해 보낸 것이라 확인 창 없이 바로 달력에 넣고,
+  // 잠깐 “되돌리기”를 보여 준다(12/10 사용자 “어차피 정해서 오는거니깐”).
+  const aiAdded = { tasks: [], timer: null };
+  let taking = null;
+  function hideAiAdded() {
+    if ($('ai-added').matches(':hover, :focus-within')) { aiAdded.timer = setTimeout(hideAiAdded, 1000); return; }
+    aiAdded.tasks = [];
+    $('ai-added').hidden = true;
+  }
+  function showAiAdded(results) {
+    const tasks = results.flatMap(result => result.tasks);
+    const skipped = results.reduce((sum, result) => sum + result.skipped, 0);
+    if (!tasks.length && !skipped) return;
+    redraw();
+    if (!tasks.length) { notice(`AI가 보낸 업무 ${skipped}개는 이미 달력에 있어 넣지 않았어요.`); return; }
+    clearTimeout(aiAdded.timer);
+    aiAdded.tasks = aiAdded.tasks.concat(tasks);
+    const count = aiAdded.tasks.length;
+    $('ai-added-message').textContent = (count > 1 ? `AI가 ‘${aiAdded.tasks[0].title}’ 외 ${count - 1}개를 달력에 넣었어요`
+      : `AI가 ‘${aiAdded.tasks[0].title}’ 업무를 달력에 넣었어요`) + (skipped ? ` · 이미 있는 ${skipped}개는 뺐어요` : '');
+    $('ai-added-undo').disabled = false;
+    $('ai-added').hidden = false;
+    aiAdded.timer = setTimeout(hideAiAdded, 15000);
+  }
+  function takeAiTasks() {
+    if (taking || document.hidden || state.snapshot?.showExternalAiWork === false) return taking;
+    taking = api.aiInboxTake().then(showAiAdded).catch(() => {}).finally(() => { taking = null; });
+    return taking;
+  }
+  $('ai-added-undo').addEventListener('click', async () => {
+    const tasks = aiAdded.tasks;
+    if (!tasks.length) return;
+    $('ai-added-undo').disabled = true;
+    clearTimeout(aiAdded.timer);
+    let left = 0;
+    for (const task of tasks) await api.remove(task.id).catch(() => { left++; });
+    aiAdded.tasks = [];
+    $('ai-added').hidden = true;
+    redraw();
+    notice(left ? `${tasks.length - left}개를 뺐어요. ${left}개는 빼지 못했어요.` : `AI가 넣은 업무 ${tasks.length}개를 뺐어요.`);
   });
-
-  function renderInbox(batches) {
-    const count = $('ai-inbox-count');
-    count.textContent = String(batches.length);
-    count.hidden = !batches.length;
-    inboxButton.setAttribute('aria-label', batches.length ? `AI 박스 ${batches.length}묶음` : 'AI 박스');
-    const signature = JSON.stringify(batches);
-    const list = $('ai-inbox-batches');
-    if (signature !== inboxSignature) {
-      inboxSignature = signature;
-      const focused = document.activeElement?.dataset.batchId;
-      list.replaceChildren(...batches.map(batch => {
-        const row = element('li');
-        const pick = button('button ai-inbox-pick');
-        pick.dataset.batchId = batch.id;
-        pick.append(element('strong', null, batch.source),
-          element('span', 'small-note', `${batch.count}개 업무 · ${receivedTime.format(new Date(batch.receivedAt))}`));
-        pick.addEventListener('click', () => void openBatch(batch.id));
-        row.append(pick);
-        return row;
-      }));
-      if (focused) (list.querySelector(`[data-batch-id="${CSS.escape(focused)}"]`) || $('ai-inbox-close')).focus();
-    }
-    list.hidden = !batches.length;
-    setMessage('ai-inbox-status', batches.length ? '' :
-      `AI 채팅에서 “${state.messenger.calendarName} AI 박스에 보내 줘”라고 요청해 보세요.`);
-  }
-
-  function refreshInbox() {
-    if (!inboxEnabled()) return;
-    if (!inboxRequest) {
-      inboxRequest = api.aiInboxList().then(batches => {
-        if (inboxEnabled()) renderInbox(batches);
-      }).catch(error => {
-        if (inbox.open) setMessage('ai-inbox-status', error.message, true);
-      }).finally(() => { inboxRequest = null; });
-    }
-    return inboxRequest;
-  }
-
-  async function openBatch(id) {
-    if (openingBatch || !inbox.open) return;
-    openingBatch = true;
-    try {
-      const incoming = await api.aiInboxRead(id);
-      if (!inbox.open || dialog.open || !inboxEnabled()) return;
-      inbox.close();
-      showCreate(key(new Date()), 'memo', incoming);
-    } catch (error) {
-      if (inbox.open) setMessage('ai-inbox-status', error.message, true);
-    } finally { openingBatch = false; }
-  }
-
-  function openInbox() {
-    if (inbox.open || dialog.open || !inboxEnabled()) return;
-    inbox.showModal();
-    $('ai-inbox-close').focus();
-    void refreshInbox();
-  }
-
-  window.updateAiInboxVisibility = () => {
-    const enabled = inboxEnabled();
-    const wasHidden = inboxButton.hidden;
-    inboxButton.hidden = !enabled;
-    if (enabled && wasHidden) {
-      void refreshInbox();
-      inboxPoll = setInterval(() => { if (!document.hidden) void refreshInbox(); }, 5000);
-    } else if (!enabled && !wasHidden) {
-      clearInterval(inboxPoll);
-      if (inbox.open) inbox.close();
-    }
-  };
-  inboxButton.addEventListener('click', openInbox);
-  $('ai-inbox-close').addEventListener('click', () => inbox.close());
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) void refreshInbox(); });
+  setInterval(takeAiTasks, 5000);
+  document.addEventListener('visibilitychange', takeAiTasks);
+  window.takeAiTasks = takeAiTasks;
   $('memo-form').addEventListener('submit', event => event.preventDefault());
   $('memo-close').addEventListener('click', () => dialog.close());
   dialog.addEventListener('cancel', event => { if (flow.phase === 'saving' || flow.manualState === 'saving') event.preventDefault(); });
   dialog.addEventListener('close', () => {
     if (dialog.open) return;
     flow.request++;flow.phase = 'editing';
-    if (flow.incoming) {
-      flow.incoming = null;
-      openInbox();
-    } else remember();
+    remember();
   });
 })();

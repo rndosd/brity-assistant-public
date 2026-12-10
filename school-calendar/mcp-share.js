@@ -139,14 +139,14 @@ class McpShare {
   }
 
   async inboxFolder() {
-    if (!this.inboxRoot) throw new CalendarError('받은함이 있는 캘린더를 연결해 주세요.');
+    if (!this.inboxRoot) throw new CalendarError('브리티나 GOE 캘린더 연결을 골라 주세요.');
     await folder(this.root);
     await folder(path.dirname(this.inboxRoot));
     return folder(this.inboxRoot);
   }
 
   async readInboxEntry(dir, id) {
-    if (typeof id !== 'string' || !SUBMISSION_ID.test(id)) throw new CalendarError('받은함에서 업무 묶음을 다시 골라 주세요.');
+    if (typeof id !== 'string' || !SUBMISSION_ID.test(id)) throw new CalendarError('받은 업무 파일 이름을 확인해 주세요.');
     const file = path.join(dir, id + '.json');
     const stat = await fs.lstat(file);
     if (!stat.isFile() || stat.size > INBOX_FILE_LIMIT) throw new CalendarError('받은 업무 파일을 읽을 수 없습니다.');
@@ -178,69 +178,42 @@ class McpShare {
     return { ...record, items };
   }
 
-  async listInbox(store) {
+  // 채팅에서 보낸 할 일은 바로 달력에 넣는다(12/10 사용자 "어차피 정해서 오는거니깐"). 같은 제목·같은 날짜 업무가
+  // 이미 있으면 건너뛴다. 넣은 업무와 보낸 곳을 돌려주어 화면이 알리고 되돌릴 수 있게 한다.
+  async takeInbox(store) {
     const dir = await this.inboxFolder().catch(error => {
       if (error.code === 'ENOENT') return null;
       throw error;
     });
     if (!dir) return [];
-    const records = [];
+    const ids = [];
     for await (const entry of await fs.opendir(dir)) {
-      if (!entry.isFile() || !entry.name.endsWith('.json') || !SUBMISSION_ID.test(entry.name.slice(0, -5))) continue;
-      const record = await this.readInboxEntry(dir, entry.name.slice(0, -5)).catch(() => null);
-      if (record?.status !== 'queued' || await this.reconcileRegisteredInbox(store, dir, record.id)) continue;
-      records.push({ id: record.id, source: record.source, receivedAt: record.receivedAt, count: record.items.length });
+      if (entry.isFile() && entry.name.endsWith('.json') && SUBMISSION_ID.test(entry.name.slice(0, -5))) ids.push(entry.name.slice(0, -5));
     }
-    return records.sort((left, right) => Date.parse(left.receivedAt) - Date.parse(right.receivedAt) || left.receivedAt.localeCompare(right.receivedAt) || left.id.localeCompare(right.id));
-  }
-
-  async getInbox(id, store) {
-    const dir = await this.inboxFolder();
-    const { status, source, receivedAt, items } = await this.readInboxEntry(dir, id);
-    if (status !== 'queued' || await this.reconcileRegisteredInbox(store, dir, id)) {
-      throw new CalendarError('이미 처리한 업무 묶음입니다.');
-    }
-    return { id, source, receivedAt, items };
-  }
-
-  async reconcileRegisteredInbox(store, dir, id) {
-    const count = store?.registeredAiInbox(id).length;
-    if (!count) return false;
-    await this.exclusive(async () => {
-      const record = await this.readInboxEntry(dir, id);
-      if (record.status === 'queued') await this.finishInboxEntry(dir, record, 'registered', count);
-    }).catch(() => {});
-    return true;
-  }
-
-  async registerInbox(store, id, items) {
+    if (!ids.length) return [];
     return this.exclusive(async () => {
-      const dir = await this.inboxFolder();
-      const record = await this.readInboxEntry(dir, id);
-      if (record.status !== 'queued') throw new CalendarError('이미 처리한 업무 묶음입니다.');
-      const previous = store.registeredAiInbox(id);
-      if (previous.length) {
-        await this.finishInboxEntry(dir, record, 'registered', previous.length).catch(() => {});
-        throw new CalendarError('이미 달력에 넣은 업무 묶음입니다.');
+      const queued = [];
+      for (const id of ids) {
+        const record = await this.readInboxEntry(dir, id).catch(() => null);
+        if (record?.status === 'queued') queued.push(record);
       }
-      if (!Array.isArray(items) || !items.length || items.length > record.items.length) {
-        throw new CalendarError('달력에 넣을 업무를 골라 주세요.');
+      queued.sort((left, right) => Date.parse(left.receivedAt) - Date.parse(right.receivedAt) || left.id.localeCompare(right.id));
+      const results = [];
+      for (const record of queued) {
+        const previous = store.registeredAiInbox(record.id);
+        if (previous.length) {
+          await this.finishInboxEntry(dir, record, 'registered', previous.length).catch(() => {});
+          continue;
+        }
+        const referenceDate = new Date(Date.parse(record.receivedAt) + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
+        const fresh = record.items.filter(item => !store.hasSimilarTask(item.title, item.kind === '기한 없음' ? '' : item.date));
+        const skipped = record.items.length - fresh.length;
+        const tasks = fresh.length
+          ? await store.registerMemo({ draft: { id: record.id, text: record.source, referenceDate }, items: fresh }, { aiInbox: true }) : [];
+        await this.finishInboxEntry(dir, record, tasks.length ? 'registered' : 'dismissed', tasks.length).catch(() => {});
+        results.push({ source: record.source, tasks, skipped });
       }
-      const referenceDate = new Date(Date.parse(record.receivedAt) + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
-      const tasks = await store.registerMemo({ draft: { id, text: record.source, referenceDate }, items }, { aiInbox: true });
-      await this.finishInboxEntry(dir, record, 'registered', tasks.length).catch(() => {});
-      return tasks;
-    });
-  }
-
-  async dismissInbox(store, id) {
-    return this.exclusive(async () => {
-      const dir = await this.inboxFolder();
-      const record = await this.readInboxEntry(dir, id);
-      if (record.status !== 'queued') return true;
-      const tasks = store.registeredAiInbox(id);
-      await this.finishInboxEntry(dir, record, tasks.length ? 'registered' : 'dismissed', tasks.length);
-      return true;
+      return results;
     });
   }
 
