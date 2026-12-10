@@ -93,7 +93,7 @@ function Copy-Guides([string]$destination) {
 function Copy-AppCode([string]$appOut) {
   New-Item -ItemType Directory -Force $appOut | Out-Null
   $files = 'ai-provider.js','anthropic-api.js','backup.js','chat-batches.js','chat-decisions.js','claude-cli.js','codex-cli.js','collector-link.js','demo.js','feedback.js','main.js','neis.js','note-text.js','preload.js','refine.js','store.js','updater.js','work-prompt.js',
-           'resolve-codex.ps1','update-apply.ps1','refinement-schema.json','memo.js','memo-schema.json','rules-seed.md','CHANGES.json','mcp-share.js','codex-work.js','claude-work.js','note-work.js',
+           'resolve-codex.ps1','update-apply.ps1','refinement-schema.json','memo.js','memo-schema.json','rules-seed.md','CHANGES.json','mcp-share.js','mcp-clients.js','codex-work.js','claude-work.js','note-work.js',
            'reply-draft.js','reply-schema.json','privacy.js','project-handoff.js','file-track.js','file-monitor.js','file-watch.ps1'
   $files += 'hwpx-text.js','hwpx-summary.js','hwpx-summary-schema.json','document-text.js','xlsx-tables.js'
   $files += 'timetable-file.js','timetable-schema.json','pdf-to-png.ps1'  # 시간표 파일·그림 읽기(11/26)
