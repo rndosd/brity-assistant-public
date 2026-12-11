@@ -27,7 +27,15 @@ let projectSession = null;
 // 목록에서 고른 쪽지(업무 id). 다시 그려도 남고, 보내거나 해제하면 비운다.
 const picked = new Set();
 const PICK_LIMIT = 20;
-const workAgents = { codex: 'Codex', claude: 'Claude Code' };
+const workAgents = { codex: 'Codex', claude: 'Claude Code', antigravity: 'Google Antigravity CLI' };
+const projectStartLabel = agent => agent === 'codex' ? 'Codex 새 채팅 열기' : `${workAgents[agent]}에서 시작`;
+const lastProjectAgent = () => {
+  try {
+    const agent = localStorage.getItem('calendar-project-agent');
+    if (Object.hasOwn(workAgents, agent)) return agent;
+  } catch {}
+  return 'codex';
+};
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -1050,6 +1058,7 @@ async function loadPickProjects(remembered) {
   const agent = $('pick-project-agent').value;
   const select = $('pick-project-folder');
   session.folder = '';
+  session.installed = undefined;
   select.replaceChildren(new Option('불러오는 중…', ''));
   renderPickProject();
   const [list, status] = await Promise.allSettled([api.listWorkProjects(agent), api.projectAgentStatus()]);
@@ -1069,19 +1078,19 @@ async function loadPickProjects(remembered) {
 function renderPickProject() {
   const session = pickProject;
   if (!session) return;
-  const claude = $('pick-project-agent').value === 'claude';
+  const agent = $('pick-project-agent').value;
   $('pick-project-heading').textContent = `쪽지 ${session.ids.length}개를 프로젝트로 보내기`;
-  $('pick-project-send').textContent = claude ? 'Claude Code에서 시작' : 'Codex 새 채팅 열기';
+  $('pick-project-send').textContent = projectStartLabel(agent);
   $('pick-project-send').disabled = session.busy || !session.folder || session.installed === false;
   $('pick-project-agent').disabled = $('pick-project-folder').disabled = $('pick-project-intent').readOnly = session.busy;
-  if (session.installed === false) setMessage('pick-project-status', (claude ? 'Claude Code' : 'Codex 데스크톱') + ' 실행 앱을 찾지 못했습니다. 설정 → 에이전트에서 설치 안내를 확인해 주세요.', true);
+  if (session.installed === false) setMessage('pick-project-status', workAgents[agent] + ' 실행 앱을 찾지 못했습니다. 설정 → 에이전트에서 설치 안내를 확인해 주세요.', true);
 }
 
 function openPickProject() {
   if (!picked.size) return;
   pickProject = { ids: [...picked], folders: {}, busy: false };
   $('pick-project-intent').value = '';
-  try { $('pick-project-agent').value = localStorage.getItem('calendar-project-agent') === 'claude' ? 'claude' : 'codex'; } catch {}
+  $('pick-project-agent').value = lastProjectAgent();
   setMessage('pick-project-status', '');
   $('pick-project-dialog').showModal();
   void loadPickProjects();
@@ -3983,7 +3992,7 @@ document.querySelector('.settings-tabs').addEventListener('keydown', event => {
   showSettingsTab(SETTINGS_TABS[(next + SETTINGS_TABS.length) % SETTINGS_TABS.length], { focus: true });
 });
 
-const installGuides = { codex: $('guide-codex-desktop'), claude: $('guide-claude-setup') };
+const installGuides = { codex: $('guide-codex-desktop'), claude: $('guide-claude-setup'), antigravity: $('guide-antigravity-setup') };
 let agentCheckVersion = 0;
 async function refreshProjectAgents() {
   const version = ++agentCheckVersion;
@@ -4005,8 +4014,8 @@ async function refreshProjectAgents() {
   }
 }
 $('agent-refresh').addEventListener('click', () => void refreshProjectAgents());
-for (const page of ['codex-desktop', 'claude-setup']) {
-  $('guide-' + page).addEventListener('click', () => void api.openAiGuide(page)
+for (const guide of Object.values(installGuides)) {
+  guide.addEventListener('click', () => void api.openAiGuide(guide.id.slice('guide-'.length))
     .catch(error => setMessage('agent-guide-status', error.message, true)));
 }
 const connectionCopied = () => `${state.messenger.calendarName} 연결 요청을 복사했습니다. Codex나 Claude Code 채팅에 붙여넣고 보내세요.`;
@@ -5758,13 +5767,14 @@ function renderNoteAi() {
   if (currentNoteAi(projectSession)) {
     const { busy, folder, loading } = projectSession;
     $('project-intent').readOnly = busy;
-    $('project-start').textContent = $('project-agent').value === 'claude' ? 'Claude Code에서 시작' : 'Codex 새 채팅 열기';
+    const agent = $('project-agent').value;
+    $('project-start').textContent = projectStartLabel(agent);
     $('project-agent').disabled = $('project-files').disabled = busy;
     $('project-folder').disabled = busy || loading;
     const missing = projectSession.installed === false;
     $('project-start').disabled = busy || loading || !folder || missing;
     $('project-agent-guide').hidden = !missing;
-    setMessage('project-missing-agent', missing ? ($('project-agent').value === 'claude' ? 'Claude Code' : 'Codex 데스크톱') + ' 실행 앱을 찾지 못했습니다. 설치한 뒤 ‘에이전트 설정 열기’를 눌러 다시 찾아보세요.' : '');
+    setMessage('project-missing-agent', missing ? workAgents[agent] + ' 실행 앱을 찾지 못했습니다. 설치한 뒤 ‘에이전트 설정 열기’를 눌러 다시 찾아보세요.' : '');
     $('project-start-open').disabled = busy || state.dirty || state.saving;
   }
   if (currentNoteAi(noteAi)) {
@@ -5813,7 +5823,7 @@ function openNoteAi(mode) {
   if (project) {
     projectSession = session;
     session.folders = {};
-    try { $('project-agent').value = localStorage.getItem('calendar-project-agent') === 'claude' ? 'claude' : 'codex'; } catch {}
+    $('project-agent').value = lastProjectAgent();
     void loadProjectChoices(session, state.snapshot.workProjectFolder || '');
     const files = note.attachments || [];
     $('project-files').hidden = !files.length;
@@ -5941,6 +5951,7 @@ async function loadProjectChoices(session, remembered = '') {
   const token = Symbol();
   session.lookup = token;
   session.loading = true;
+  session.installed = undefined;
   session.folder = '';
   const select = $('project-folder');
   select.replaceChildren(new Option('프로젝트 선택', ''));

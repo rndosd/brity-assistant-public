@@ -11,7 +11,7 @@ const { McpShare, MCP_IDENTITIES } = require('./mcp-share');
 const { McpClients } = require('./mcp-clients');
 const { NoteWork } = require('./note-work');
 const { polishReply } = require('./reply-draft');
-const { openProjectHandoff, openProjectBatchHandoff, listWorkProjects } = require('./project-handoff');
+const { openProjectHandoff, openProjectBatchHandoff, listWorkProjects, findAntigravity, projectAgents } = require('./project-handoff');
 const { apiProviders, refineWithProvider, classifierSample } = require('./ai-provider');
 const { buildNoteInput, withMaskingContext, noteActions } = require('./note-text');
 const claudeCli = require('./claude-cli');
@@ -1100,7 +1100,8 @@ function bindHandlers() {
       billing: 'https://platform.openai.com/settings/organization/billing/overview',
       'codex-desktop': 'https://developers.openai.com/codex/app/windows',
       'claude-setup': 'https://code.claude.com/docs/en/setup',
-      'anthropic-key': 'https://platform.claude.com/settings/keys'
+      'anthropic-key': 'https://platform.claude.com/settings/keys',
+      'antigravity-setup': 'https://antigravity.google/docs/getting-started/?tab=cli'
     };
     if (page === 'anthropic-guide') {
       const failure = await shell.openPath(path.join(__dirname, 'Claude-API-연결-안내.html'));
@@ -1360,7 +1361,8 @@ function bindHandlers() {
   });
   bind('project-agent-status', () => ({
     codex: !!app.getApplicationNameForProtocol('codex://threads/new'),
-    claude: !!claudeCli.findClaude(store.settings.claudeExecutable)
+    claude: !!claudeCli.findClaude(store.settings.claudeExecutable),
+    antigravity: !!findAntigravity()
   }));
   bind('check-mcp-bridge', () => mcpShare.checkBridge());
   bind('mcp-status', () => mcpShare.status());
@@ -1407,6 +1409,9 @@ function bindHandlers() {
     if (input?.agent === 'claude' && !claudeCli.findClaude(store.settings.claudeExecutable)) {
       throw new CalendarError('Claude Code 실행 파일을 찾을 수 없습니다. 설정의 ‘에이전트’에서 설치 안내를 확인해 주세요.');
     }
+    if (input?.agent === 'antigravity' && !findAntigravity()) {
+      throw new CalendarError('Google Antigravity CLI를 찾을 수 없습니다. 설정의 ‘에이전트’에서 설치 안내를 확인해 주세요.');
+    }
     const folder = input?.folder;
     if (!folder || (folder !== store.settings.workProjectFolder && !pickedProjectFolders.has(folder) &&
         !(await listWorkProjects(input.agent)).some(project => project.folder === folder))) {
@@ -1423,7 +1428,7 @@ function bindHandlers() {
       store, taskIds: ids, projectDir: input.folder, agent: input.agent, instruction: input.instruction,
       openExternal: url => shell.openExternal(url)
     });
-    const sent = `${result.agent === 'codex' ? 'Codex' : 'Claude Code'}로 쪽지 ${result.count}개를 보냈어요.`;
+    const sent = `${projectAgents[result.agent]}에 쪽지 ${result.count}개를 보냈어요.`;
     return { message: result.skipped.length ? `${sent} 원문 확인 전인 ${result.skipped.length}개는 뺐어요.` : sent };
   });
   bind('start-work-project', async (id, input) => {
@@ -1433,7 +1438,7 @@ function bindHandlers() {
       openExternal: url => shell.openExternal(url)
     });
     return { message: agent === 'codex' ? 'Codex 새 채팅에서 내용을 확인하고 전송하세요.'
-      : '선택한 프로젝트에서 Claude Code 터미널을 시작했습니다.' };
+      : `선택한 프로젝트에서 ${projectAgents[agent]} 터미널을 시작했습니다.` };
   });
 
   bind('ai-inbox-take', async () => {

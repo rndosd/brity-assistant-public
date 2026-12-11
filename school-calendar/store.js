@@ -8,7 +8,7 @@ const { isDeepStrictEqual } = require('node:util');
 const backup = require('./backup');
 const { readyChatBatches } = require('./chat-batches');
 const chatDecisions = require('./chat-decisions');
-const { restoreNoteAnswer, withMaskingContext, resolveNoteEvidence, noteEvidenceView } = require('./note-text');
+const { restoreNoteAnswer, withMaskingContext, resolveNoteEvidence, noteEvidenceView, noteMask } = require('./note-text');
 const { fileTrack, validTrack } = require('./file-track');
 const { FileMonitor, resolveFileLink, sameTrack } = require('./file-monitor');
 
@@ -2695,7 +2695,7 @@ class CalendarStore {
 
   prepareMcpWork(id, selection, folder, { includeAttachmentPaths = false } = {}) {
     return this.serialize(async () => {
-      const { note } = await this.detail(id);
+      const { task, note } = await this.detail(id);
       if (note?.verified !== true || this.inbox.status !== 'ready') {
         throw new CalendarError('원문이 확인된 쪽지만 AI에 공유할 수 있습니다.');
       }
@@ -2733,6 +2733,7 @@ class CalendarStore {
       await atomicWrite(path.join(folder, '업무.md'), `${sections.join('\n\n')}\n`);
       return {
         title: note.title,
+        ...(includeAttachmentPaths && { topic: noteMask(withMaskingContext(note, this.notes))(task.title || note.title) }),
         attachments: attachments.map(({ name, storedName }) => ({ name, storedName }))
       };
     });
@@ -2786,7 +2787,8 @@ class CalendarStore {
           ? files.map(item => quote(item.copied ? `첨부/${item.storedName}` : `${item.name} (사본 없음)`)).join('\n') : '첨부 없음'));
       });
       await atomicWrite(path.join(folder, '업무.md'), `${sections.join('\n\n')}\n`);
-      return { count: groups.length, skipped, attachments: attachments.filter(item => item.copied).length };
+      const topics = groups.map(({ task, note }) => noteMask(withMaskingContext(note, this.notes))(task.title || note?.title || ''));
+      return { count: groups.length, skipped, attachments: attachments.filter(item => item.copied).length, topics };
     });
   }
 

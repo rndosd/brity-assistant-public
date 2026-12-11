@@ -5,7 +5,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { test } = require('node:test');
 const { CalendarStore } = require('../store');
-const { openProjectHandoff, openProjectBatchHandoff, listWorkProjects } = require('../project-handoff');
+const { openProjectHandoff, openProjectBatchHandoff, listWorkProjects, findAntigravity } = require('../project-handoff');
 
 async function fixture(t) {
   const qa = path.join(__dirname, '..', '.qa');
@@ -42,6 +42,7 @@ test('프로젝트 채팅에 고른 첨부는 복사하고 그 밖의 저장 파
   assert.equal(url.searchParams.get('path'), input.projectDir);
   assert.match(url.search, /%20%2B%20/);
   const relative = path.relative(input.projectDir, codex.card).split(path.sep).join('/');
+  assert.match(url.searchParams.get('prompt'), /^# 가상 쪽지\n\n/);
   assert.ok(url.searchParams.get('prompt').includes(relative));
   assert.match(url.searchParams.get('prompt'), /목록에 적힌 위치에서 열어 주세요/);
   assert.match(url.searchParams.get('prompt'), /아직 맡긴 일이 없으면/);
@@ -56,12 +57,13 @@ test('프로젝트 채팅에 고른 첨부는 복사하고 그 밖의 저장 파
   assert.deepEqual(await fs.readdir(path.join(codex.folder, '첨부')), [input.selection[0].name]);
 
   let invocation;
-  const claude = await openProjectHandoff({ ...input, selection: [], agent: 'claude', openClaude: (cwd, prompt) => { invocation = { cwd, prompt }; } });
+  const claude = await openProjectHandoff({ ...input, selection: [], agent: 'claude', openClaude: (cwd, prompt, _executable, title) => { invocation = { cwd, prompt, title }; } });
   const noCopies = await fs.readFile(claude.card, 'utf8');
   assert.ok(input.saved.every(item => noCopies.includes(item.path)));
   assert.doesNotMatch(noCopies, /사라진 문서/);
   assert.deepEqual(await fs.readdir(claude.folder), ['업무.md']);
   assert.equal(invocation.cwd, input.projectDir);
+  assert.equal(invocation.title, '가상 쪽지');
   assert.ok(invocation.prompt.includes(path.relative(input.projectDir, claude.card).split(path.sep).join('/')));
   assert.notEqual(codex.folder, claude.folder);
   assert.match(await fs.readFile(codex.card, 'utf8'), /가상 쪽지/);
@@ -94,6 +96,30 @@ test('앱에 등록된 프로젝트 이름과 실제 폴더를 연결하고 없�
   assert.deepEqual(await listWorkProjects('claude', env, home), byFolder);
   await write('.codex-global-state.json', { 'electron-saved-workspace-roots': [projectDir, projectDir] });
   assert.deepEqual(await listWorkProjects('codex', env, home), byFolder);
+  assert.deepEqual(await listWorkProjects('antigravity', env, home), []);
+});
+
+test('Google CLI는 고른 폴더에서 쪽지 제목과 사본 위치를 전달하며 원문과 요청은 업무 파일에 둔다', async t => {
+  const input = await fixture(t);
+  const root = path.dirname(input.projectDir);
+  const env = { LOCALAPPDATA: root, PATH: '' };
+  assert.equal(findAntigravity(env), null);
+  const bin = path.join(root, 'agy', 'bin');
+  await fs.mkdir(bin, { recursive: true });
+  const executable = path.join(bin, 'agy.exe');
+  await fs.writeFile(executable, '');
+  assert.equal(findAntigravity(env), executable);
+
+  let invocation;
+  const instruction = '가상 쪽지의 초안 "예시"를 써 주세요.';
+  const sent = await openProjectHandoff({ ...input, agent: 'antigravity', instruction,
+    openAntigravity: (cwd, prompt) => { invocation = { cwd, prompt }; } });
+  assert.equal(invocation.cwd, input.projectDir);
+  assert.match(invocation.prompt, /^# 가상 쪽지\n\n/);
+  assert.ok(invocation.prompt.includes(path.relative(input.projectDir, sent.card).split(path.sep).join('/')));
+  assert.ok(!invocation.prompt.includes(instruction));
+  assert.doesNotMatch(invocation.prompt, /가상 요청 원문/);
+  assert.ok((await fs.readFile(sent.card, 'utf8')).includes(instruction));
 });
 
 test('입력한 지시와 줄바꿈이 작업 사본에 남고 Claude 실행 인자에는 사본 위치만 들어간다', async t => {
@@ -164,16 +190,18 @@ test('여러 쪽지를 한 폴더로 묶고 첨부 이름 앞에 쪽지 번호�
   assert.match(card, /첨부\/2-명단\.xlsx/);
   assert.doesNotMatch(card, /확인 전 원문/);
   const prompt = url.searchParams.get('prompt');
+  assert.match(prompt, /^# 가상 연수 안내 · 가상 설문 안내\n\n/);
   assert.ok(prompt.includes(path.relative(projectDir, result.card).split(path.sep).join('/')));
   assert.match(prompt, /쪽지 2개/);
   assert.match(prompt, /할 일과 기한을 표로 정리/);
   assert.ok(!prompt.includes('가상 연수 원문'));
 
-  let invocation;
+  let invocation, title;
   const instruction = '두 쪽지 준비물을 "한 표"로.';
-  const claude = await openProjectBatchHandoff({ store, taskIds: [ids[1]], projectDir, agent: 'claude', instruction, openClaude: (cwd, text) => { invocation = text; } });
+  const claude = await openProjectBatchHandoff({ store, taskIds: [ids[1]], projectDir, agent: 'claude', instruction, openClaude: (_cwd, text, _executable, topic) => { invocation = text; title = topic; } });
   assert.ok((await fs.readFile(claude.card, 'utf8')).includes(instruction));
   assert.ok(!invocation.includes(instruction));
+  assert.equal(title, '가상 설문 안내');
 });
 
 test('묶어 보내기는 확인된 쪽지가 없거나 20개를 넘으면 폴더를 남기지 않는다', async t => {
