@@ -1,16 +1,18 @@
-﻿# 배포용 ZIP 만들기: powershell -ExecutionPolicy Bypass -File tools\build-zip.ps1 [-Patch | -Seoryong]
-# 결과: 저장소 루트의 BrityMessengerCalendar-Windows-x64-<General 또는 Seoryong>-<날짜>.zip.
+﻿# 배포용 ZIP 만들기: powershell -ExecutionPolicy Bypass -File tools\build-zip.ps1 [-Patch] [-Goe]
+# 결과: 저장소 루트의 BrityMessengerCalendar-Windows-x64-General-<날짜>.zip.
 # 받은 쪽지(collector/inbox)와 앱 자료는 넣지 않는다.
 # -Patch는 공통 패치를 만든다. Electron을 바꿀 때는 -ElectronRuntimeZip에 해당 공식 Windows x64 ZIP을 지정한다.
 #       결과는 저장소 루트 release\<판>\ 에 GitHub 릴리스에 그대로 올릴 영문 이름으로 둔다:
 #       brity-messenger-calendar-windows-x64-<판>.zip(전체), brity-messenger-calendar-patch-<판>.zip(패치), update.json(판·지문·바뀐 점), notes.md.
 #       앱의 업데이트 버튼은 배포받는 PC에서 접근할 수 있는 update.json을 읽는다.
-param([switch]$Patch, [switch]$Seoryong, [string]$OutputDirectory, [string]$ElectronRuntimeZip, [switch]$Goe)
+param([switch]$Patch, [switch]$Seoryong, [string]$OutputDirectory, [string]$FactchatGuideUrl = $env:SCHOOL_CALENDAR_FACTCHAT_GUIDE, [string]$ElectronRuntimeZip, [switch]$Goe)
 $ErrorActionPreference = 'Stop'
-# -Goe -Seoryong을 함께 쓰면 GOE 서룡판 전체 ZIP(이름 끝 -seoryong)을 만든다. 패치는 두 판 공통이라 일반판·GOE판에서만 만든다.
 if ($ElectronRuntimeZip -and -not $Patch) { throw '-ElectronRuntimeZip은 -Patch와 함께 사용하세요.' }
-if ($Patch -and $Seoryong) {
-  throw '공개 릴리스용 전체 ZIP과 공통 패치는 일반판에서 만듭니다. 서룡판 ZIP은 -Seoryong으로 따로 만드세요.'
+# 기존 자동화에서 중단된 판을 요청하면 일반판으로 잘못 만드는 일을 막는다.
+if ($Seoryong) { throw '서룡판 신규 제작과 배포는 종료되었습니다. 이전 릴리스는 유지합니다.' }
+# 한국 시각 2027년 1월 1일 0시부터 GOE 배포용 ZIP과 업데이트 생성을 중지한다.
+if ($Goe -and [DateTimeOffset]::UtcNow -ge [DateTimeOffset]::new(2027, 1, 1, 0, 0, 0, [TimeSpan]::FromHours(9))) {
+  throw 'GOE 일반판 업데이트 지원은 2026년 12월 31일에 종료되었습니다.'
 }
 $repo = Split-Path -Parent $PSScriptRoot
 $outputRoot = if ($OutputDirectory) { (Get-Item -LiteralPath $OutputDirectory).FullName } else { $repo }
@@ -23,11 +25,11 @@ $package = Get-Content (Join-Path $app 'package.json') -Raw -Encoding UTF8 | Con
 $version = $package.version
 $electronVersion = $package.devDependencies.electron
 $installedRuntime = Join-Path $app 'node_modules\electron\dist'
-$edition = if ($Seoryong) { 'Seoryong' } else { 'General' }
+$edition = 'General'
 $productSlug = if ($Goe) { 'goe-messenger-calendar' } else { 'brity-messenger-calendar' }
 $launcher = if ($Goe) { 'GOE Messenger Calendar' } else { 'Brity Messenger Calendar' }
 $packageFolder = $launcher.Replace(' ', '-')
-$fullName = "$productSlug-windows-x64-$version" + $(if ($Goe -and $Seoryong) { '-seoryong' } else { '' }) + '.zip'
+$fullName = "$productSlug-windows-x64-$version" + '.zip'
 $out = Join-Path $outputRoot $(if ($Goe) { $fullName } else { "BrityMessengerCalendar-Windows-x64-$edition-" + (Get-Date -Format yyyyMMdd) + '.zip' })
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 
@@ -178,20 +180,7 @@ if ($Goe) {
   $setup = (Convert-GoeGuide $setup).Replace('Brity Messenger Calendar', $launcher).Replace('Brity-Messenger-Calendar', $packageFolder).Replace('삼성SDS·교육청과 관계없음', '울타리·교육청과 관계없음')
   $setup = $setup -replace '(?m)^• GOE 메신저 첨부 다운로드 폴더[^\r\n]*', '• 첨부는 따로 설정할 것 없이 GOE 메신저에 설정된 저장 폴더로 받고, 받은 파일은 그 폴더에 그대로 남습니다. 보낸 지 7일 이내인 쪽지의 첨부가 대상입니다. 이미 가져온 쪽지는 자세히에서 첨부만 다시 받기를 누릅니다.'
 }
-if ($Seoryong) {
-  Set-Content (Join-Path $root 'seoryong.edition') '' -Encoding ascii
-  $generalAi = '• 개인 OpenAI API 키 · Luna (권장)'
-  $schoolAi = @'
-• 서룡 팩트챗 API · Luna (권장)
-  학교에서 받은 팩트챗 API 키를 붙여 넣고 ‘연결 시험 및 저장’을 누릅니다.
-• 개인 OpenAI API 키 · Luna
-'@
-  if (!$setup.Contains($generalAi)) { throw 'AI-SETUP.txt에서 일반판 권장 연결 문구를 찾을 수 없습니다.' }
-  $setup = $setup.Replace($generalAi, $schoolAi)
-  $recommendedAi = '서룡 팩트챗 Luna'
-} else {
-  $recommendedAi = '개인 OpenAI API Luna'
-}
+$recommendedAi = '개인 OpenAI API Luna'
 Set-Content (Join-Path $root 'AI-SETUP.txt') $setup -Encoding utf8 -NoNewline
 $readme = @"
 브리티 메신저 캘린더 · Windows x64
