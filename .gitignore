@@ -21,3 +21,12 @@ outputs/
 
 # 구글 캘린더 앱 번호(배포 ZIP을 만들 때만 넣는다)
 **/google-client.json
+
+# 비공개 작업 자료
+/진행-정리.md
+/school-calendar/DESIGN.md
+/school-calendar/반복-업무-설계.md
+/school-calendar/브리티-쪽지-가져오기-오류.md
+**/seoryong.edition
+**/.env
+**/.env.*
