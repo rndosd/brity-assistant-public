@@ -32,6 +32,7 @@ async function folder(file, create = false) {
 class McpShare {
   constructor(root, edition, product) {
     this.root = path.resolve(root);
+    this.receipts = new Map();
     this.edition = edition;
     const identity = MCP_IDENTITIES[product];
     this.calendarName = identity?.calendarName ?? '메신저 캘린더';
@@ -95,6 +96,25 @@ class McpShare {
       item.index < 0 || typeof item.name !== 'string') || new Set(selection.map(item => item.index)).size !== selection.length) {
       throw new CalendarError('공유할 첨부를 다시 골라 주세요.');
     }
+    return this.publishCard(taskId, destination => store.prepareMcpWork(taskId, selection, destination));
+  }
+
+  async publishBatch(store, ids, selections, launch) {
+    if (!Array.isArray(selections)) throw new CalendarError('공유할 쪽지를 골라 주세요.');
+    let summary;
+    const share = await this.publishCard(null, async folder => {
+      const { manifest, ...result } = await store.prepareMcpBatch(ids, folder, selections);
+      // CalendarMcp.ReadCard reads up to 256 KiB.
+      if ((await fs.stat(path.join(folder, '업무.md'))).size > 256 * 1024) {
+        throw new CalendarError('쪽지 본문이 너무 깁니다. 쪽지 수를 줄여 주세요.');
+      }
+      summary = result;
+      return { title: '쪽지 ' + result.count + '개', attachments: manifest };
+    }, launch && (card => launch({ ...summary, share: card })));
+    return { share, ...summary };
+  }
+
+  async publishCard(taskId, prepare, launch) {
     return this.exclusive(async () => {
       const previous = await this.readShare();
       await folder(this.root, true);
@@ -104,7 +124,7 @@ class McpShare {
       await fs.mkdir(destination);
       let share;
       try {
-        const content = await store.prepareMcpWork(taskId, selection, destination);
+        const content = await prepare(destination);
         share = { id, ...content, taskId, sharedAt: new Date().toISOString(), edition: this.edition };
         if (Buffer.byteLength(JSON.stringify(share, null, 2)) + 1 > MANIFEST_LIMIT) {
           throw new CalendarError('첨부 목록이 너무 깁니다. 파일 수를 줄여 다시 공유해 주세요.');
@@ -113,6 +133,17 @@ class McpShare {
       } catch (error) {
         await this.clearBundle(id).catch(() => {});
         throw error;
+      }
+      // Keep the previous files until the launcher accepts the request. Both
+      // products use this writer lock. Readers can already resolve the new ID.
+      if (launch) {
+        try { await launch(share); }
+        catch (error) {
+          if (previous) await writeJson(this.index, previous);
+          else await fs.unlink(this.index);
+          await this.clearBundle(id).catch(() => {});
+          throw error;
+        }
       }
       if (previous) await this.clearBundle(previous.id).catch(() => {});
       return share;
@@ -146,11 +177,24 @@ class McpShare {
     return folder(this.inboxRoot);
   }
 
+  // Completed receipts are immutable in the MCP protocol. Keep only file metadata,
+  // never a task or a lesson body. Re-open replaced files even for the same ID.
+  receiptVersion(file, stat) {
+    const version = [stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join('/');
+    return this.receipts.get(file) === version ? null : version;
+  }
+
+  rememberReceipt(file, version) {
+    if (this.receipts.size < 4096 || this.receipts.has(file)) this.receipts.set(file, version);
+  }
+
   async readInboxEntry(dir, id) {
     if (typeof id !== 'string' || !SUBMISSION_ID.test(id)) throw new CalendarError('받은 업무 파일 이름을 확인해 주세요.');
     const file = path.join(dir, id + '.json');
     const stat = await fs.lstat(file);
     if (!stat.isFile() || stat.size > INBOX_FILE_LIMIT) throw new CalendarError('받은 업무 파일을 읽을 수 없습니다.');
+    const version = this.receiptVersion(file, stat);
+    if (!version) return null;
     const input = await fs.open(file, 'r');
     let record;
     try {
@@ -169,7 +213,10 @@ class McpShare {
     if (record?.id !== id || !/^[a-f0-9]{64}$/.test(record.fingerprint) || !['queued', 'registered', 'dismissed'].includes(record.status)) {
       throw new CalendarError('받은 업무 파일을 읽을 수 없습니다.');
     }
-    if (record.status !== 'queued') return record;
+    if (record.status !== 'queued') {
+      this.rememberReceipt(file, version);
+      return record;
+    }
     if (typeof record.source !== 'string' || !record.source.trim() || record.source.length > 120 ||
       typeof record.receivedAt !== 'string' || !Number.isFinite(Date.parse(record.receivedAt))) {
       throw new CalendarError('받은 업무 파일을 읽을 수 없습니다.');
@@ -250,12 +297,23 @@ class McpShare {
     return { mode: mode === 'subject' ? '교과' : '담임', from: day(0), to: day(41), days };
   }
 
+  // CalendarStore replaces the plan on each edit. Keep one view until a new plan,
+  // a profile change or a different local day changes the export window.
+  currentLessons(store, today = new Date()) {
+    const day = today.toDateString();
+    const mode = lessonModel.lessonMode(store.settings.profile);
+    const cached = this.lessonCache;
+    if (cached && cached.plan === store.lessons && cached.mode === mode && cached.day === day) return cached;
+    const view = this.lessonView(store, today);
+    this.lessonCache = { plan: store.lessons, day, mode, view, text: JSON.stringify(view) };
+    return this.lessonCache;
+  }
+
   async publishLessons(store, enabled = true) {
     const file = this.lessonsFile();
     if (!file) return;
-    if (!enabled) { await fs.rm(file, { force: true }).catch(() => {}); this.lastLessons = null; return; }
-    const view = this.lessonView(store);
-    const text = JSON.stringify(view);
+    if (!enabled) { await fs.rm(file, { force: true }).catch(() => {}); this.lastLessons = null; this.lessonCache = null; return; }
+    const { view, text } = this.currentLessons(store);
     if (text === this.lastLessons) return;
     await folder(this.root, true);
     await folder(path.dirname(file), true);
@@ -283,15 +341,19 @@ class McpShare {
       try {
         const stat = await fs.lstat(file);
         if (!stat.isFile() || stat.size > INBOX_FILE_LIMIT) continue;
+        const version = this.receiptVersion(file, stat);
+        if (!version) continue;
         record = JSON.parse(await fs.readFile(file, 'utf8'));
+        if (record?.id !== name.slice(0, -5)) continue;
+        if (record.status === 'applied' || record.status === 'failed') this.rememberReceipt(file, version);
       } catch { continue; }
-      if (record?.status !== 'queued' || record.id !== name.slice(0, -5)) continue;
+      if (record.status !== 'queued') continue;
       let status = 'applied', detail = '';
       try {
         const id = String(record.lesson_id || '');
         const note = String(record.note || '').trim().slice(0, 2000);
         const current = store.lessonRecord(id);
-        if (!this.lessonView(store).days.some(entry => entry.lessons.some(lesson => lesson.lesson_id === id))) throw new Error('수업을 찾지 못했습니다.');
+        if (!this.currentLessons(store).view.days.some(entry => entry.lessons.some(lesson => lesson.lesson_id === id))) throw new Error('수업을 찾지 못했습니다.');
         const paths = Array.isArray(record.files) ? record.files.filter(item => typeof item === 'string').slice(0, 10) : [];
         if (note) await store.setLessonRecord(id, { memo: [current.memo.trim(), 'AI · ' + note].filter(Boolean).join('\n\n') });
         let skipped = 0;

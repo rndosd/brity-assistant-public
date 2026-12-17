@@ -123,6 +123,14 @@ button:disabled { cursor: default; opacity: .5; }
 .agenda-item:hover .agenda-pick,.agenda-pick:focus-visible,.agenda-pick:checked,#agenda.picking .agenda-pick { opacity:1; }
 .agenda-pickbar { position:sticky; bottom:0; z-index:2; display:flex; align-items:center; gap:8px; margin-top:12px; padding:8px 10px; border:1px solid var(--ink); background:var(--sheet); }
 .agenda-pickbar span { flex:1; font-size:14px; }
+#note-picker { width:min(540px, calc(100% - 32px)); }
+#note-filter { width:100%; }
+#note-options, #note-files { overflow:auto; max-height:36vh; margin-block:10px; overflow-wrap:anywhere; }
+#note-files { max-height:24vh; }
+#note-options label, #note-files label { display:flex; gap:8px; align-items:center; padding:6px 0; }
+#note-options label, #note-files section { border-bottom:1px solid var(--rule); }
+#note-options input, #note-files input { width:16px; height:16px; flex:none; }
+#note-files section { padding:6px 0; }
 #pick-project-dialog { width: min(460px, calc(100% - 32px)); }
 #pick-project-intent { width:100%; box-sizing:border-box; margin:4px 0 10px; font:inherit; }
 .agenda-row { display:flex; flex:1; min-width:0; gap:14px; align-items:baseline; padding:11px 4px; text-align:left; border:0; background:transparent; color:var(--ink); font:inherit; cursor:pointer; }

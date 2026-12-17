@@ -32,7 +32,7 @@ async function fixture(t) {
   return { store, taskId: task.id, projectDir, selection: [{ index: 0, name: saved[0].name }], saved, missing };
 }
 
-test('프로젝트 채팅에 고른 첨부는 복사하고 그 밖의 저장 파일 위치를 알려 준다', async t => {
+test('프로젝트에는 고른 첨부만 복사하고 그 밖의 파일 이름과 위치는 알리지 않는다', async t => {
   const input = await fixture(t);
   let url;
   const codex = await openProjectHandoff({ ...input, agent: 'codex', openExternal: address => { url = new URL(address); } });
@@ -49,8 +49,8 @@ test('프로젝트 채팅에 고른 첨부는 복사하고 그 밖의 저장 파
   assert.ok(!url.search.includes(encodeURIComponent('가상 요청 원문')));
   const card = await fs.readFile(codex.card, 'utf8');
   assert.match(card, /가상 요청 원문/);
-  assert.match(card, /저장된 첨부 위치/);
-  assert.ok(card.includes(input.saved[1].path));
+  assert.doesNotMatch(card, /저장된 첨부 위치|개인 메모/);
+  assert.ok(!card.includes(input.saved[1].path));
   assert.doesNotMatch(card, /사라진 문서/);
   assert.ok(!card.includes(input.saved[0].path));
   assert.ok(!url.searchParams.get('prompt').includes(input.saved[1].path));
@@ -59,7 +59,7 @@ test('프로젝트 채팅에 고른 첨부는 복사하고 그 밖의 저장 파
   let invocation;
   const claude = await openProjectHandoff({ ...input, selection: [], agent: 'claude', openClaude: (cwd, prompt, _executable, title) => { invocation = { cwd, prompt, title }; } });
   const noCopies = await fs.readFile(claude.card, 'utf8');
-  assert.ok(input.saved.every(item => noCopies.includes(item.path)));
+  assert.ok(input.saved.every(item => !noCopies.includes(item.path) && !noCopies.includes(item.name)));
   assert.doesNotMatch(noCopies, /사라진 문서/);
   assert.deepEqual(await fs.readdir(claude.folder), ['업무.md']);
   assert.equal(invocation.cwd, input.projectDir);
@@ -67,6 +67,39 @@ test('프로젝트 채팅에 고른 첨부는 복사하고 그 밖의 저장 파
   assert.ok(invocation.prompt.includes(path.relative(input.projectDir, claude.card).split(path.sep).join('/')));
   assert.notEqual(codex.folder, claude.folder);
   assert.match(await fs.readFile(codex.card, 'utf8'), /가상 쪽지/);
+});
+
+test('프로젝트 메모는 원문과 구분하고 초대 주소·일반 공유에는 넣지 않는다', async t => {
+  const input = await fixture(t);
+  const { store, taskId } = input;
+  store.getTask(taskId).memo = '첫 메모\n# 둘째 줄';
+  for (const includeMemo of [true, false]) {
+    let prompt;
+    const result = await openProjectHandoff({ ...input, includeMemo, agent: 'codex',
+      openExternal: url => { prompt = new URL(url).searchParams.get('prompt'); } });
+    const card = await fs.readFile(result.card, 'utf8');
+    assert.equal(card.includes('> 첫 메모\n> # 둘째 줄'), includeMemo);
+    assert.doesNotMatch(prompt, /첫 메모/);
+  }
+  await store.prepareMcpWork(taskId, [], input.projectDir);
+  assert.doesNotMatch(await fs.readFile(path.join(input.projectDir, '업무.md'), 'utf8'), /첫 메모/);
+});
+
+test('같은 원문에서 선택한 업무 메모만 각 한 번 전달하고 일괄 제외할 수 있다', async t => {
+  const { store, taskId, projectDir } = await fixture(t);
+  const task = store.getTask(taskId);
+  task.memo = '첫 메모';
+  const other = { ...task, id: require('node:crypto').randomUUID(), memo: '별도 업무 메모' };
+  store.tasks.push(other);
+  for (const [taskIds, includeMemo, count] of [[[taskId], true, 1], [[taskId, taskId, other.id], true, 2], [[taskId, other.id], false, 0]]) {
+    const result = await openProjectBatchHandoff({ store, taskIds, projectDir, includeMemo, agent: 'codex', openExternal() {} });
+    const card = await fs.readFile(result.card, 'utf8');
+    assert.equal(result.count, 1);
+    assert.equal(card.split('가상 요청 원문').length, 2);
+    assert.equal(card.split('### 업무 메모').length - 1, count);
+    assert.equal(card.includes('별도 업무 메모'), count === 2);
+    assert.equal(card.includes('첫 메모'), count > 0);
+  }
 });
 
 test('첨부 변경·앱 실행 오류는 앞서 넘긴 작업을 남기고 이번 작업만 거둔다', async t => {
@@ -140,7 +173,7 @@ test('입력한 지시와 줄바꿈이 작업 사본에 남고 Claude 실행 인
   assert.doesNotMatch(prompt, /아직 맡긴 일이 없으면/);
 });
 
-async function batchFixture(t) {
+async function batchFixture(t, goe = false) {
   const qa = path.join(__dirname, '..', '.qa');
   await fs.mkdir(qa, { recursive: true });
   const parent = await fs.realpath(qa);
@@ -156,6 +189,10 @@ async function batchFixture(t) {
     { id: '0_202611100000000002_0', title: '가상 설문 안내', body: '가상 설문 원문', verified: true, files: ['안내.hwpx', '명단.xlsx'] },
     { id: '0_202611100000000003_0', title: '확인 전 쪽지', body: '확인 전 원문', verified: false, files: [] }
   ];
+  if (goe) {
+    notes.push({ title: '비공유', body: '비공유 원문', verified: true, files: ['비공유.txt'] });
+    notes.forEach((note, index) => { note.id = 'goe_202611101101_1234567' + index; });
+  }
   for (const [index, note] of notes.entries()) {
     const files = path.join(inboxDir, 'files', note.id);
     await fs.mkdir(files, { recursive: true });
@@ -165,7 +202,8 @@ async function batchFixture(t) {
       saved.push({ name, path: path.join(files, name) });
     }
     await fs.writeFile(path.join(inboxDir, 'notes', note.id + '.json'), JSON.stringify({
-      id: note.id, title: note.title, sender: '가상 발신자', datetime: `2026-11-10 0${index + 8}:00`, verified: note.verified, body: note.body, saved
+      id: note.id, title: note.title, sender: '가상 발신자', datetime: `2026-11-10 0${index + 8}:00`, verified: note.verified, body: note.body, saved,
+      ...(goe && { source: "goe", attachCount: saved.length + (index === 0 ? 1 : 0), attachStatus: index === 0 ? "partial" : "saved" })
     }));
   }
   const store = new CalendarStore({ dataDir: path.join(root, 'data'), inboxDir, ruleSeed: path.join(__dirname, '..', 'rules-seed.md'), aiDefault: 'none' });
@@ -174,6 +212,87 @@ async function batchFixture(t) {
   const byTitle = title => tasks.find(task => task.title === title || task.noteId && notes.find(note => note.id === task.noteId)?.title === title);
   return { store, projectDir, ids: notes.map(note => byTitle(note.title).id) };
 }
+
+for (const product of ['brity','goe']) test(product + ' 프로젝트 실행 실패 시 기존 공유와 첨부를 복원하고 실패한 공유는 회수한다', async t => {
+  const { McpShare } = require('../mcp-share');
+  const { store, projectDir, ids } = await batchFixture(t, product === 'goe');
+  const bridge = new McpShare(path.join(projectDir, 'bridge'), product, product);
+  const taskIds = ids.slice(0, 2);
+  const selections = taskIds.map(id => ({id, files: []}));
+  let failed;
+  const start = () => openProjectBatchHandoff({ store, bridge, selections, taskIds, projectDir,
+    agent: 'codex', openExternal: async () => {
+      failed = (await bridge.status()).share;
+      throw Error('simulated launch failure');
+    } });
+  await assert.rejects(start(), /열지 못했습니다/);
+  assert.ok(failed);
+  assert.equal((await bridge.status()).share,null);
+  const previous = await bridge.publish(store, ids[0], [{index:0,name:'안내.hwpx'}]);
+  const folder = await bridge.bundle(previous.id);
+  const before = await fs.readdir(folder);
+  await assert.rejects(start(), /열지 못했습니다/);
+  assert.notEqual(failed.id,previous.id);
+  assert.deepEqual((await bridge.status()).share,previous);
+  assert.deepEqual(await fs.readdir(folder),before);
+  await assert.rejects(bridge.bundle(failed.id));
+});
+
+test('GOE 다른 메시지에서 선택한 쪽지와 첨부만 MCP 카드 하나로 열고 미수집 수를 알린다', async t => {
+  const { McpShare } = require('../mcp-share');
+  const { store, projectDir, ids } = await batchFixture(t, true);
+  const bridge = new McpShare(path.join(projectDir, 'bridge'), 'GOE 메신저 캘린더', 'goe');
+  const taskIds = ids.slice(0, 2);
+  for (const id of taskIds) store.getTask(id).type = '없음';
+  const selections = taskIds.map(id => ({ id, files: [{ index: 0, name: '안내.hwpx' }] }));
+  store.getTask(ids[0]).memo = '연수 날짜 먼저 확인';
+  store.getTask(ids[1]).memo = '비공유 메모';
+  selections[1].includeMemo = false;
+  const urls = [];
+  const result = await openProjectBatchHandoff({ store, bridge, selections, taskIds, projectDir,
+    agent: 'codex', openExternal: url => urls.push(new URL(url)) });
+  assert.equal(urls.length, 1);
+  const { share } = await bridge.status();
+  assert.equal(share.taskId, null);
+  assert.ok(urls[0].searchParams.get('prompt').includes(share.id));
+  assert.equal(result.count, 2);
+  const folder = await bridge.bundle(share.id);
+  const card = await fs.readFile(path.join(folder, '업무.md'), 'utf8');
+  assert.match(card, /가상 연수 원문/);
+  assert.match(card, /가상 설문 원문/);
+  assert.match(card, /미수집 첨부 1개/);
+  assert.match(card, /연수 날짜 먼저 확인/);
+  assert.doesNotMatch(JSON.stringify(share) + urls[0].searchParams.get('prompt'), /연수 날짜 먼저 확인|비공유 메모/);
+  assert.doesNotMatch(card + JSON.stringify(share), /비공유|명단|확인 전 원문/);
+  assert.deepEqual(await fs.readdir(path.join(folder, '첨부')), ['1-안내.hwpx', '2-안내.hwpx']);
+  assert.deepEqual(share.attachments.map(a => a.storedName), ['1-안내.hwpx', '2-안내.hwpx']);
+  assert.ok(taskIds.every(id => store.getTask(id).type === '없음'));
+  if (process.platform === 'win32') {
+    await bridge.installBridge();
+    const requests = [
+      { id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'test', version: '1' } } },
+      { method: 'notifications/initialized' },
+      ...[undefined, 0, 1, 2].map((index, i) => ({ id: i + 2, method: 'tools/call',
+        params: { name: i ? 'read_shared_attachment' : 'get_shared_work', arguments: { share_id: share.id, index } } }))
+    ];
+    const input = requests.map(req => JSON.stringify({ jsonrpc: '2.0', ...req })).join('\n') + '\n';
+    const stdout = require('node:child_process').execFileSync(bridge.command, bridge.serverArgs,
+      { input, encoding: 'utf8', windowsHide: true, timeout: 10000 });
+    const replies = stdout.trim().split(/\r?\n/).map(line => JSON.parse(line));
+    assert.match(JSON.stringify(replies[1]), /가상 설문 원문/);
+    assert.match(JSON.stringify(replies[1]), /연수 날짜 먼저 확인/);
+    assert.match(JSON.stringify(replies[2]), /1-안내/);
+    assert.match(JSON.stringify(replies[3]), /2-안내/);
+    assert.equal(replies[4].result.isError, true);
+    assert.doesNotMatch(stdout, /비공유|명단.xlsx/);
+  }
+  selections[0].files[0].name = '비공유.txt';
+  await assert.rejects(bridge.publishBatch(store, taskIds, selections), /다시 골라/);
+  assert.equal((await bridge.status()).share.id, share.id);
+  const single = await bridge.publish(store, ids[1], []);
+  assert.equal(single.taskId, ids[1]);
+  await assert.rejects(bridge.bundle(share.id));
+});
 
 test('여러 쪽지를 한 폴더로 묶고 첨부 이름 앞에 쪽지 번호를 붙이며 확인 전 쪽지는 뺀다', async t => {
   const { store, projectDir, ids } = await batchFixture(t);

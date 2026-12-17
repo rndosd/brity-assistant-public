@@ -32,6 +32,11 @@ function runCli(file, args, { env, timeoutMs = 60_000, verbatim = false } = {}) 
 // 실행 방법만 앱마다 다르다. run(args)는 { code, stdout, stderr }를 돌려준다.
 function codexRunner(executable, run = runCli) {
   return args => {
+    // The npm shim joins arguments for cmd.exe. Protect paths containing spaces or &.
+    if (/\.cmd$/i.test(executable)) {
+      if ([executable, ...args].some(value => /["%\r\n!]/.test(value))) throw new Error('실행 경로의 특수문자를 확인해 주세요.');
+      args = args.map(value => /[\s&|<>()^]/.test(value) ? '"' + value + '"' : value);
+    }
     const { file, args: full, verbatim } = codexCommand(executable, args);
     return run(file, full, { verbatim });
   };
@@ -95,13 +100,24 @@ class McpClients {
     return result;
   }
 
+  async disconnectManaged(app) {
+    if (!this.target.managed || !this.clients[app]) return false;
+    const { cli, entry: read } = this.clients[app];
+    const { name } = this.target;
+    const entry = await read(cli, name);
+    if (!entry || !this.matches(entry, app === 'claude')) return false;
+    await this.must(cli(['mcp', 'remove', name, ...(app === 'claude' ? ['-s', 'user'] : [])]));
+    return !(await read(cli, name));
+  }
+
   async codex({ cli, entry: read }) {
     const { name, command, args } = this.target;
     await this.dropLegacy(cli, read, entry => ['mcp', 'remove', LEGACY_NAME]);
     const entry = await read(cli, name);
     if (this.matches(entry)) return 'same';
+    if (entry && this.target.managed) throw new Error('같은 이름의 다른 연결이 있습니다.');
     if (entry) await this.must(cli(['mcp', 'remove', name]));
-    await this.must(cli(['mcp', 'add', name, '--', command, ...args]));
+    await this.must(cli(['mcp', 'add', name, ...(this.target.managed ? ['--env', 'ELECTRON_RUN_AS_NODE=1'] : []), '--', command, ...args]));
     if (!this.matches(await read(cli, name))) throw new Error('등록한 뒤 다시 조회했지만 설정이 다릅니다.');
     return entry ? 'updated' : 'added';
   }
@@ -111,9 +127,11 @@ class McpClients {
     await this.dropLegacy(cli, read, entry => ['mcp', 'remove', LEGACY_NAME, ...(entry.scope ? ['-s', entry.scope] : [])]);
     const entry = await read(cli, name);
     if (this.matches(entry, true)) return 'same';
+    if (entry && this.target.managed) throw new Error('같은 이름의 다른 연결이 있습니다.');
 
     if (entry) await this.must(cli(['mcp', 'remove', name, ...(entry.scope ? ['-s', entry.scope] : [])]));
-    const config = JSON.stringify({ type: 'stdio', command, args });
+    const config = JSON.stringify({ type: 'stdio', command, args,
+      ...(this.target.managed && { env: { ELECTRON_RUN_AS_NODE: '1' } }) });
     await this.must(cli(['mcp', 'add-json', '--scope', 'user', name, config]));
     if (!this.matches(await read(cli, name), true)) throw new Error('등록한 뒤 다시 조회했지만 설정이 다릅니다.');
     return entry ? 'updated' : 'added';

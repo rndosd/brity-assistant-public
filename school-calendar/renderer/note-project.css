@@ -1,0 +1,82 @@
+/* 기존 업무 목록과 같은 너비에 쪽지 모으기를 연다. 달력, 검색, 원문을 나란히 유지한다. */
+#calendar-workspace:has(.lesson-view) #note-project { display:none }
+#calendar-workspace.collecting-notes {
+  --collect-width:clamp(282px,26vw,368px);
+  --collect-left:var(--list-pane-width);
+}
+#calendar-workspace.collecting-notes.agenda-mode .calendar { margin-left:var(--collect-left) }
+#calendar-workspace.collecting-notes #calendar-list-pane { visibility:hidden }
+#calendar-workspace.collecting-notes .calendar > :is(.weekdays,#month,.legend) { margin-inline-end:var(--collect-width) }
+#calendar-workspace.collecting-notes #agenda { align-self:start; width:calc(100% - var(--collect-width)) }
+#calendar-workspace.collecting-notes .agenda-pickbar,
+#calendar-workspace.collecting-notes .agenda-pick { display:none }
+#calendar-workspace.collecting-notes #agenda.pick-on .agenda-item { padding-inline-start:0 }
+#note-picker:not([hidden]), #pick-project-dialog.note-side[open] {
+  position:absolute; z-index:7; inset:0 auto 0 0; margin:0; box-sizing:border-box;
+  background:var(--paper); color:var(--ink); display:flex; flex-direction:column;
+  padding:14px 12px; gap:10px; font-size:14px; min-height:0; overflow:hidden;
+  width:var(--collect-left); max-height:none; max-width:none; border:0; border-right:1px solid var(--rule);
+}
+#pick-project-dialog.note-side[open] {
+  inset:var(--detail-top,0) 0 0 auto; width:var(--collect-width); height:auto; border:0;
+  background:var(--sheet); border-left:1px solid var(--rule);
+  padding:0; box-shadow:-6px 0 18px #1111;
+}
+#pick-project-dialog.note-side .dialog-body {
+  padding:14px; display:flex; flex-direction:column; gap:10px; min-height:0; flex:1;
+}
+#pick-project-dialog.note-side .dialog-actions { margin-top:auto; border-top:1px solid var(--rule); padding-top:10px }
+#pick-project-dialog.note-side :is(.dialog-actions,.note-bar) button { flex-shrink:0 }
+#pick-project-dialog.note-side #pick-project-send { flex:1 }
+#pick-project-dialog.note-side #note-config { margin-top:12px }
+#pick-project-dialog.note-side :is(#note-review,#note-read) { min-height:0; overflow:auto; scrollbar-gutter:stable; padding:1px 5px 1px 1px }
+#pick-project-dialog.note-side :is(#note-body,#note-review,.note-source-file) { overflow-wrap:anywhere }
+#pick-project-dialog.note-side #note-read > .note-bar { position:sticky; top:0; background:var(--sheet); padding-block:4px; z-index:1 }
+#pick-project-dialog.note-side #note-body h3 { margin-top:8px; font-size:16px; line-height:1.5 }
+#pick-project-dialog.note-side .note-body-text { white-space:pre-wrap; margin:12px 0; line-height:1.65; user-select:text }
+#pick-project-dialog.note-side .note-source-file { padding:6px; background:var(--hover); margin-block:3px }
+#pick-project-dialog.note-side #note-files { overflow:visible; max-height:none; margin-block:4px }
+#pick-project-dialog.note-side #note-files section { padding:8px 0 }
+#pick-project-dialog.note-side #note-files summary { font-size:13px; color:var(--ink-2); cursor:pointer; padding-block:4px }
+#pick-project-dialog.note-side #note-files label { font-size:13px; padding:4px; line-height:1.45 }
+#pick-project-dialog.note-side #note-files input { accent-color:var(--ink) }
+#pick-project-dialog.note-side #note-operator { margin-top:8px }
+#pick-project-dialog.note-side .note-warning { color:var(--red); margin-top:4px }
+#pick-project-dialog.note-side .project-selectors { grid-template-columns:minmax(0,1fr); gap:6px }
+#pick-project-dialog.note-side .project-selectors label { display:grid; grid-template-columns:60px minmax(0,1fr); align-items:center }
+#pick-project-dialog.note-side .project-selectors select { margin:0 }
+#pick-project-dialog.note-side #pick-project-intent { resize:vertical; min-height:56px; width:100% }
+#pick-project-dialog.note-side .small-note { font-size:13px; line-height:1.45 }
+#pick-project-dialog.note-side #pick-project-status { overflow-wrap:anywhere; max-height:25%; overflow:auto }
+#pick-project-dialog:not(.note-side) #note-review { display:contents }
+#pick-project-dialog .note-bar, #note-picker .note-bar, #note-picker .note-option {
+  display:flex; gap:6px; align-items:center; justify-content:space-between; min-width:0;
+}
+#note-picker h2,#pick-project-dialog.note-side h2 { margin:0; padding:0; font-size:16px; border:0; font-weight:700 }
+#note-picker #note-filter { border:1px solid var(--ink-3); background:var(--sheet); color:var(--ink); border-radius:6px; width:100%; min-height:34px; padding-inline:8px; font:inherit }
+#note-picker #note-options { margin:0; max-height:none; min-height:0; overflow:auto; scrollbar-width:thin }
+#note-picker .note-option { border-block-end:1px solid var(--rule); padding:9px 3px }
+#note-picker .note-option:has([aria-pressed=true]) { background:var(--selected) }
+#note-picker .note-read-title,#pick-project-dialog .note-read-title {
+  flex:1; min-width:0; background:transparent; color:var(--ink); font:inherit; line-height:1.45;
+  font-weight:600; padding:0; text-align:start; cursor:pointer; border:0; overflow-wrap:anywhere;
+}
+#note-picker .note-read-title span,#pick-project-dialog .note-read-title {
+  display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden;
+}
+#note-picker .note-read-title small {
+  display:block; font-size:12px; color:var(--ink-2); font-weight:400; white-space:nowrap;
+  overflow:hidden; text-overflow:ellipsis; margin-top:2px;
+}
+#note-picker .note-take { flex:none; min-width:45px; padding-inline:5px }
+#note-picker .note-take[aria-pressed=true], #note-read-pick[aria-pressed=true] { background:var(--ink); color:var(--sheet); border-color:var(--ink) }
+:is(#note-picker,#pick-project-dialog) .note-read-title:is(:hover,:focus-visible) { text-decoration:underline }
+:is(#note-picker,#pick-project-dialog) button:focus-visible { outline:2px solid var(--blue); outline-offset:-2px }
+html.narrow #calendar-workspace.collecting-notes { --collect-left:min(37vw,240px); --collect-width:min(50vw,320px) }
+html.narrow #calendar-workspace.collecting-notes .calendar > :is(.weekdays,#month,.legend) { margin-inline-end:0 }
+html.tiny #calendar-workspace.collecting-notes { --collect-left:100%; --collect-width:100% }
+html.tiny #calendar-workspace.collecting-notes #calendar-list-pane { display:none }
+html.tiny #calendar-workspace.collecting-notes #note-picker { position:relative; height:42vh; min-height:220px; grid-row:1 }
+html.tiny #calendar-workspace.collecting-notes #pick-project-dialog { position:relative; inset:auto; grid-row:2; min-height:230px; max-height:52vh }
+html.tiny #calendar-workspace.collecting-notes .calendar { margin:0 }
+html.tiny #calendar-workspace.collecting-notes #agenda { width:100% }

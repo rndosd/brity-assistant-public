@@ -139,6 +139,11 @@ const mcpShare = new McpShare(process.env.SCHOOL_CALENDAR_MCP_DIR || path.join(
   process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'),
   demo ? 'MessengerCalendar-MCP-Sample' : 'MessengerCalendar-MCP'
 ), messenger.appName, mcpProduct);
+const chatActionToken = process.env.SCHOOL_CALENDAR_CHAT_TOKEN;
+delete process.env.SCHOOL_CALENDAR_CHAT_TOKEN;
+const allowChatSend = process.env.SCHOOL_CALENDAR_CHAT_SEND === '1' && !goeEdition;
+delete process.env.SCHOOL_CALENDAR_CHAT_SEND;
+let chatActionServer;
 const collectorOptions = {
   scriptsDir: path.dirname(defaultInbox),
   goe: goeEdition,
@@ -153,6 +158,40 @@ const store = new CalendarStore({
   aiDefault: process.env.SCHOOL_CALENDAR_AI_DEFAULT === 'codex' ? 'codex' : 'none'
 });
 store.onFileTrackingChange = publish;
+const chatExecutablePaths = () => ({
+  codex: store.settings.codexExecutable || codexCli.installedPath(),
+  claude: claudeCli.findClaude(store.settings.claudeExecutable)
+});
+
+function hasChatPowerShell() {
+  return process.platform === 'win32' && (process.env.PATH || '').split(path.delimiter).some(dir => {
+    dir = dir.trim().replace(/^"|"$/g, '');
+    if (!path.isAbsolute(dir) || /^[/\\]{2}/.test(dir)) return false;
+    try { return fs.statSync(path.join(dir, 'pwsh.exe')).isFile(); } catch { return false; }
+  });
+}
+
+const manualReply = goeEdition ? null : require('./manual-reply').createManualReply({
+  store, edition: mcpProduct, demo: !!demo, publish,
+  available: () => !closing && hasChatPowerShell(),
+  collector: path.join(collectorOptions.scriptsDir, 'collect-notes.ps1'),
+  choose: options => dialog.showOpenDialog(window, options)
+});
+
+const chatConnection = demo ? null : new (require('./chat-connection').ChatConnection)({
+  folder: mcpShare.root, store, edition: mcpProduct, executables: chatExecutablePaths,
+  protect(value) {
+    if (!safeStorage.isEncryptionAvailable()) throw new CalendarError('이 Windows 계정에서 연결 정보를 보호할 수 없습니다.');
+    return safeStorage.encryptString(value).toString('base64');
+  },
+  unprotect: value => safeStorage.decryptString(Buffer.from(value, 'base64')),
+  start: ({ token, allowSend }) => require('./chat-live').startLive({
+    token, store, edition: mcpProduct, todayMeal, publish, allowSend: allowSend && !goeEdition && hasChatPowerShell(),
+    collector: path.join(collectorOptions.scriptsDir, 'collect-notes.ps1')
+  })
+});
+let chatRestore;
+
 // 구글 캘린더로 보내기(한 방향). 앱 번호 파일이 없는 판·샘플에서는 숨긴다(google-calendar.js).
 const googleCalendar = new GoogleCalendarSync({
   dataDir,
@@ -959,6 +998,9 @@ function bindHandlers() {
     return changed(snapshot());
   });
   bind('open-messenger-note', openMessengerNote);
+  bind('manual-reply-ready', () => manualReply?.ready() ?? false);
+  if (manualReply) bind('pick-reply-files', manualReply.pick);
+  if (manualReply) bind('send-manual-reply', manualReply.send);
   bind('goe-attachment-retry', retryNoteAttachments);
   bind('create', async input => changed(await store.create(input)));
   bind('memo-polish', async draft => {
@@ -1425,7 +1467,7 @@ function bindHandlers() {
   bind('start-work-project-batch', async (ids, input) => {
     await checkWorkProject(input);
     const result = await openProjectBatchHandoff({
-      store, taskIds: ids, projectDir: input.folder, agent: input.agent, instruction: input.instruction,
+      store, taskIds: ids, includeMemo: input.includeMemo !== false, bridge: input.selections === undefined ? null : mcpShare, selections: input.selections, projectDir: input.folder, agent: input.agent, instruction: input.instruction,
       openExternal: url => shell.openExternal(url)
     });
     const sent = `${projectAgents[result.agent]}에 쪽지 ${result.count}개를 보냈어요.`;
@@ -1434,7 +1476,7 @@ function bindHandlers() {
   bind('start-work-project', async (id, input) => {
     await checkWorkProject(input);
     const { agent } = await openProjectHandoff({
-      store, taskId: id, selection: input.attachments, projectDir: input.folder, agent: input.agent, instruction: input.instruction,
+      store, taskId: id, selection: input.attachments, includeMemo: input.includeMemo !== false, projectDir: input.folder, agent: input.agent, instruction: input.instruction,
       openExternal: url => shell.openExternal(url)
     });
     return { message: agent === 'codex' ? 'Codex 새 채팅에서 내용을 확인하고 전송하세요.'
@@ -1464,9 +1506,19 @@ function bindHandlers() {
     clipboard.writeText(await mcpShare.setup(format, executables));
   });
   // Codex·Claude Code에 앱이 직접 등록(12/10). 상태 확인은 등록을 바꾸지 않는다.
-  const mcpClients = () => new McpClients(mcpShare.clientTarget(), {
-    codex: store.settings.codexExecutable || codexCli.installedPath(),
-    claude: claudeCli.findClaude(store.settings.claudeExecutable)
+  const mcpClients = () => new McpClients(mcpShare.clientTarget(), chatExecutablePaths());
+  bind('chat-access', async () => {
+    if (!chatConnection) return null;
+    await chatRestore;
+    return { levels: chatConnection.status(), brity: !goeEdition, powerShell: !goeEdition && hasChatPowerShell() };
+  });
+  bind('apply-chat-access', async (client, level, allowSend) => {
+    if (!chatConnection || closing) throw new CalendarError('실제 캘린더에서 연결해 주세요.');
+    if (allowSend && (goeEdition || !hasChatPowerShell())) {
+      throw new CalendarError('브리티에서 채팅 발송을 쓰려면 PowerShell 7 설치 후 캘린더를 다시 여세요.');
+    }
+    await chatRestore;
+    return chatConnection.apply(client, level, allowSend);
   });
   bind('mcp-clients-status', () => mcpClients().status());
   bind('mcp-clients-connect', async () => {
@@ -1556,6 +1608,18 @@ function bindHandlers() {
     } finally {
       attachmentSummaryInProgress.delete(key);
     }
+  });
+  bind('open-result-file', async (id, index, name, at) => {
+    const task = store.getTask(id);
+    const record = Array.isArray(task.resultFiles) && Number.isSafeInteger(index) && index >= 0 && task.resultFiles[index];
+    const changed = '작성한 파일이 바뀌었습니다. 업무를 다시 열어 주세요.';
+    if (!record || typeof name !== 'string' || typeof at !== 'string' ||
+        record.name !== name || record.at !== at || typeof record.path !== 'string' ||
+        path.basename(record.path) !== name) throw new CalendarError(changed);
+    const { resultPath } = require('./chat-actions');
+    const verified = await resultPath(store, task.id, record.path);
+    if (verified !== record.path || store.getTask(id).resultFiles?.[index] !== record) throw new CalendarError(changed);
+    if (await shell.openPath(verified)) throw new CalendarError('작성한 파일을 열 수 없습니다. 파일과 연결 프로그램을 확인해 주세요.');
   });
   bind('attachment', async (id, index, reveal, archive) => {
     const attachment = await store.attachment(id, index, { archive: archive === true, recovery: true });
@@ -1731,6 +1795,17 @@ if (!app.requestSingleInstanceLock()) {
     ready = (demo ? demo.seedDemo() : Promise.resolve()).then(() => store.init())
       .then(() => store.startFileTracking()).then(noteVersion).then(loadLastChatCollection).then(refresh);
     ready.catch(() => {});
+    if (chatConnection) chatRestore = ready.then(() => chatConnection.restore()).catch(() => {});
+    if (chatActionToken && !demo) {
+      void ready.then(async () => {
+        if (closing) return;
+        chatActionServer = await require('./chat-live').startLive({
+          token: chatActionToken, store, edition: mcpProduct, todayMeal, publish, allowSend: allowChatSend,
+          collector: path.join(collectorOptions.scriptsDir, 'collect-notes.ps1')
+        });
+        if (closing) chatActionServer.close();
+      }).catch(() => console.warn('캘린더의 선택적 채팅 편집 연결을 열지 못했습니다.'));
+    }
     bindHandlers();
     createWindow();
     createTray();
@@ -1762,6 +1837,8 @@ if (!app.requestSingleInstanceLock()) {
   app.on('before-quit', event => {
     if (closing) return;
     closing = true;
+    chatConnection?.close();
+    chatActionServer?.close();
     clearInterval(refreshInterval);
     clearInterval(schoolInterval);
     clearInterval(alertInterval);
@@ -1770,7 +1847,7 @@ if (!app.requestSingleInstanceLock()) {
     clearInterval(chatTimer);
     clearTimeout(retryTimer);
     lifetime.abort();
-    const pending = [refreshRun, collectorRun, messengerNoteRun, chatRun, ...noteWork.pending(), store.fileMonitor && store.stopFileTracking()].filter(Boolean);
+    const pending = [manualReply?.close(), refreshRun, collectorRun, messengerNoteRun, chatRun, ...noteWork.pending(), store.fileMonitor && store.stopFileTracking()].filter(Boolean);
     if (pending.length) {
       event.preventDefault();
       void Promise.allSettled(pending).then(() => app.quit());

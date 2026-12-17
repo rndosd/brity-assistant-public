@@ -770,19 +770,14 @@ function agendaRow(task, entry, index, caption, tag) {
   // 쪽지 여러 개를 골라 프로젝트로 한 번에 보낸다(12/10). 받은 쪽지만, AI 작업 메뉴를 끈 사람에게는 칸을 두지 않는다.
   if (task.noteId && !isCandidate(task) && state.snapshot.showExternalAiWork !== false) {
     item.classList.add('pickable');
-    const pick = element('input', 'agenda-pick');
-    pick.type = 'checkbox';
-    pick.checked = picked.has(task.id);
+    const pick = button('agenda-pick');
     pick.dataset.taskId = task.id;
     pick.dataset.focusKey = 'pick-' + row.dataset.focusKey;
-    pick.setAttribute('aria-label', '고르기: ' + task.title);
-    pick.addEventListener('change', () => {
-      if (pick.checked && !picked.has(task.id) && picked.size >= PICK_LIMIT) {
-        pick.checked = false;
-        notice(`한 번에 ${PICK_LIMIT}개까지 고를 수 있습니다.`);
-        return;
-      }
-      if (pick.checked) picked.add(task.id); else picked.delete(task.id);
+    pick.dataset.title = task.title;
+    pick.addEventListener('click', () => {
+      if (picked.has(task.id)) picked.delete(task.id);
+      else if (picked.size < PICK_LIMIT) picked.add(task.id);
+      else { notice('한 번에 ' + PICK_LIMIT + '개까지 고를 수 있습니다.'); return; }
       renderPickBar();
     });
     item.prepend(pick);
@@ -966,7 +961,7 @@ function renderAgenda(today) {
   if (notices.childElementCount > 1) side.append(notices);
   if (pastRefs.length) side.append(past);
   content.append(now,side);
-  $('agenda').replaceChildren(element('h2','agenda-heading','업무 목록'),content);
+  $('agenda').replaceChildren(element('h2','agenda-heading','남은 일'),content);
   renderPickBar();
 }
 
@@ -975,7 +970,12 @@ function renderPickBar() {
   const agenda = $('agenda');
   const known = new Set(state.snapshot.showExternalAiWork === false ? [] : state.snapshot.tasks.map(task => task.id));
   for (const id of picked) if (!known.has(id)) picked.delete(id);
-  for (const pick of agenda.querySelectorAll('.agenda-pick')) pick.checked = picked.has(pick.dataset.taskId);
+  for (const pick of agenda.querySelectorAll('.agenda-pick')) {
+    const selected = picked.has(pick.dataset.taskId);
+    pick.setAttribute('aria-pressed', String(selected));
+    pick.textContent = selected ? '선택됨' : '선택';
+    pick.setAttribute('aria-label', pick.dataset.title + (selected ? ' 선택 해제' : ' 선택'));
+  }
   agenda.classList.toggle('picking', picked.size > 0);
   // 고르기 칸 자리는 모든 줄에 같이 두어 제목 열이 어긋나지 않게 한다.
   agenda.classList.toggle('pick-on', state.snapshot.showExternalAiWork !== false);
@@ -984,7 +984,7 @@ function renderPickBar() {
   const bar = element('div', 'agenda-pickbar');
   bar.setAttribute('role', 'region');
   bar.setAttribute('aria-label', '고른 쪽지');
-  const send = button('button small primary', '프로젝트로 보내기');
+  const send = button('button small primary', '프로젝트 시작');
   send.dataset.focusKey = 'pick-send';
   send.addEventListener('click', openPickProject);
 
@@ -1075,27 +1075,295 @@ async function loadPickProjects(remembered) {
   renderPickProject();
 }
 
+
+const noteDraft = { choices: new Map(), folders: {}, agent: '', intent: '', scroll: 0 };
+const noteChoices = noteDraft.choices;
+function syncNoteButton() {
+  $('note-project').textContent = noteChoices.size ? '담은 쪽지 ' + noteSelections().length : '쪽지 모으기';
+  $('note-project').setAttribute('aria-expanded', String(!!pickProject?.direct));
+}
+function clearNoteDraft() {
+  noteChoices.clear();
+  noteDraft.intent = $('note-filter').value = '';
+  noteDraft.scroll = 0;
+  syncNoteButton();
+}
+function updateTake(control, yes, title) {
+  control.textContent = yes ? '담음' : '담기';
+  control.setAttribute('aria-pressed', String(yes));
+  control.title = title + (yes ? ' 담은 쪽지에서 빼기' : ' 담기');
+  control.setAttribute('aria-label', control.title);
+}
+function renderNoteOptions() {
+  const query = $('note-filter').value.trim().toLowerCase();
+  const rows = [];
+  const session = pickProject;
+  session.buttons = new Map();
+  for (const message of state.snapshot.messages) {
+    const { kind, id, title, source, at } = message;
+    if (kind !== 'note' || !(title + ' ' + source).toLowerCase().includes(query)) continue;
+    const row = element('div', 'note-option');
+    const read = button('note-read-title');
+    read.append(element('span', null, title || '제목 없음'), element('small', null, [source, at?.slice(0, 10)].filter(Boolean).join(' · ')));
+    read.title = title;
+    read.addEventListener('click', () => readProjectNote(message));
+    const take = button('button small note-take');
+    updateTake(take, noteChoices.has(id), title);
+    take.addEventListener('click', () => toggleProjectNote(message));
+    session.buttons.set(id, take);
+    row.append(read, take);
+    rows.push(row);
+  }
+  $('note-options').replaceChildren(...(rows.length ? rows : [element('p', 'small-note', '검색 결과가 없습니다.')]));
+}
+async function readProjectNote(message) {
+  const session = pickProject;
+  if (!session?.direct || session.busy) return;
+  session.read = message;
+  const body = $('note-body');
+  body.textContent = '원문을 불러오는 중…';
+  renderPickProject();
+  try {
+    const { note } = await api.detail(message.id);
+    if (pickProject !== session || session.read !== message) return;
+    body.replaceChildren(element('h3', null, note?.title || message.title),
+      element('p', 'small-note', [note?.sender, note?.datetime].filter(Boolean).join(' · ')),
+      element('p', 'note-body-text', note?.body || '원문을 확인할 수 없습니다.'));
+    if (note?.verified !== true) body.prepend(element('p', 'small-note', '원문 확인 전이라 프로젝트에서 제외됩니다.'));
+    for (const item of note?.attachments || []) body.append(element('div', 'note-source-file', item.name + (item.available ? '' : ' · 미수집')));
+    if (note) void markOpened('note', message.id);
+  } catch {
+    if (pickProject === session && session.read === message) body.textContent = '원문을 불러오지 못했습니다.';
+  }
+}
+function toggleProjectNote(message) {
+  const session = pickProject;
+  if (!session?.direct || session.busy) return;
+  const { id, title } = message;
+  if (noteChoices.has(id)) noteChoices.delete(id);
+  else {
+    if (noteChoices.size >= PICK_LIMIT) {
+      setMessage('pick-project-status', '한 번에 ' + PICK_LIMIT + '개까지 담을 수 있습니다.', true);
+      return;
+    }
+    const choice = { id, message, omitted: new Set(), memoOff: false };
+    noteChoices.set(id, choice);
+    void loadProjectNote(session, choice);
+  }
+  session.read = null;
+  const take = session.buttons.get(id);
+  if (take) updateTake(take, noteChoices.has(id), title);
+  setMessage('pick-project-status', '');
+  renderProjectNotes();
+}
+async function loadProjectNote(session, choice) {
+  choice.pending = true;
+  try {
+    const { task, note } = await api.detail(choice.id);
+    if (pickProject !== session || noteChoices.get(choice.id) !== choice) return;
+    choice.ready = task.id === choice.id && note?.verified === true && state.snapshot.inbox?.status === 'ready';
+    choice.noteId = task.noteId;
+    choice.memo = !!task.memo?.trim();
+    // 기본 첨부만 포함한다. 다른 쪽지에서 빌려 표시한 파일은 선택하지 않는다.
+    choice.files = note?.goeAttachments?.status === 'shared' ? [] : (note?.attachments || []).filter(file => file.available);
+    choice.missing = Math.max(note?.attachments?.length || 0, note?.goeAttachments?.count || 0) - choice.files.length;
+    choice.retry = !!note?.goeAttachments?.canRetry;
+  } catch {
+    choice.ready = false;
+  } finally {
+    if (session === pickProject && noteChoices.get(choice.id) === choice) {
+      choice.pending = false;
+      renderProjectNotes();
+    }
+  }
+}
+const noteFileKey = file => JSON.stringify([file.index, file.name]);
+function noteSelections() {
+  const selections = [];
+  const seen = new Set();
+  for (const choice of noteChoices.values()) {
+    if (!choice.ready || choice.pending || seen.has(choice.noteId)) continue;
+    seen.add(choice.noteId);
+    const files = choice.files.filter(file => !choice.omitted.has(noteFileKey(file))).map(({ index, name }) => ({ index, name }));
+    selections.push({ id: choice.id, includeMemo: choice.memo && !choice.memoOff, files });
+  }
+  return selections;
+}
+function renderProjectNotes() {
+  const panel = $('note-files');
+  const expanded = new Set([...panel.querySelectorAll('details[open]')].map(d => d.dataset.id));
+  const rows = [];
+  const ready = new Set(noteSelections().map(item => item.id));
+  for (const choice of noteChoices.values()) {
+    const { message, id } = choice;
+    const section = element('section');
+    const head = element('div', 'note-bar');
+    const title = button('note-read-title', message.title || '제목 없음');
+    title.title = message.title;
+    title.addEventListener('click', () => readProjectNote(message));
+    const remove = button('button text-button small', '빼기');
+    remove.setAttribute('aria-label', message.title + ' 빼기');
+    remove.addEventListener('click', () => toggleProjectNote(message));
+    head.append(title, remove);
+    section.append(head);
+    if (choice.pending || !ready.has(id)) {
+      const why = choice.pending ? '첨부 확인 중…' : choice.ready ? '같은 쪽지라 한 번만 포함' : '원문 확인 전이라 제외';
+      section.append(element('p', 'small-note note-warning', why));
+    } else {
+      if (choice.missing || choice.retry) section.append(element('p', 'small-note note-warning',
+        choice.missing ? '미수집 첨부 ' + choice.missing + '개 제외' : '미수집 첨부 제외'));
+      if (choice.files.length || choice.memo) {
+        const details = element('details');
+        details.dataset.id = id;
+        details.open = expanded.has(id);
+        details.append(element('summary', null, [choice.files.length ? '첨부' : '', choice.memo ? '업무 메모' : ''].filter(Boolean).join('·') + ' 선택'));
+        const option = (name, on, change) => {
+          const label = element('label');
+          const check = element('input');
+          check.type = 'checkbox';
+          check.checked = on;
+          check.addEventListener('change', () => { change(check.checked); renderPickProject(); });
+          label.append(check, element('span', null, name));
+          details.append(label);
+        };
+        if (choice.memo) option('업무 메모 포함', !choice.memoOff, on => { choice.memoOff = !on; });
+        for (const file of choice.files) {
+          const k = noteFileKey(file);
+          option(file.name, !choice.omitted.has(k), on => on ? choice.omitted.delete(k) : choice.omitted.add(k));
+        }
+        section.append(details);
+      }
+    }
+    rows.push(section);
+  }
+  panel.replaceChildren(...(rows.length ? rows : [element('p', 'small-note', '제목을 누르면 원문을 읽고, 담기를 누르면 여기에 모입니다.')]));
+  syncNoteButton();
+  renderPickProject();
+}
 function renderPickProject() {
   const session = pickProject;
   if (!session) return;
   const agent = $('pick-project-agent').value;
-  $('pick-project-heading').textContent = `쪽지 ${session.ids.length}개를 프로젝트로 보내기`;
-  $('pick-project-send').textContent = projectStartLabel(agent);
-  $('pick-project-send').disabled = session.busy || !session.folder || session.installed === false;
+  const direct = session.direct;
+  const choices = direct ? noteSelections() : [];
+  const legacy = direct ? [] : pickedTasks().filter(task => !task.noteId ||
+    (task.noteState === 'available' && state.snapshot.inbox?.status === 'ready'));
+  const count = direct ? choices.length : new Set(legacy.map(task => task.noteId || task.id)).size;
+  session.loading = direct && [...noteChoices.values()].some(c => c.pending);
+  const reading = !!session.read;
+  $('pick-project-heading').textContent = reading ? '쪽지 원문' : direct ? '담은 쪽지 ' + count + '개' : '쪽지 ' + count + '개를 프로젝트로 보내기';
+  $('note-read').hidden = !reading;
+  $('note-review').hidden = reading;
+  $('note-clear').hidden = !direct || reading || !noteChoices.size;
+  $('note-clear').disabled = session.busy;
+  $('note-stop').disabled = session.busy;
+  $('note-config').hidden = direct && !count;
+  $('note-limit').hidden = direct ? !noteChoices.size : legacy.length === session.ids.length;
+  if (!direct) $('note-limit').textContent = '원문 확인 전인 쪽지 ' + (session.ids.length - legacy.length) + '개 제외';
+  if (reading) updateTake($('note-read-pick'), noteChoices.has(session.read.id), session.read.title);
+  if (direct) {
+    const omitted = noteChoices.size - count;
+    $('note-limit').textContent = session.loading ? '원문과 첨부 확인 중…' :
+      '첨부 ' + choices.reduce((n,c) => n + c.files.length, 0) + '개 · 메모 ' + choices.filter(c => c.includeMemo).length + '개 포함' +
+      (omitted ? ' · 쪽지 ' + omitted + '개 제외' : '');
+  }
+  $('pick-project-send').hidden = reading;
+  $('pick-project-send').textContent = direct ? '프로젝트 시작' : projectStartLabel(agent);
+  $('pick-project-cancel').disabled = session.busy;
+  $('note-picker').inert = session.busy;
+  $('note-files').inert = session.busy;
+  $('pick-project-send').disabled = !count || session.busy || session.loading || !session.folder || session.installed === false;
   $('pick-project-agent').disabled = $('pick-project-folder').disabled = $('pick-project-intent').readOnly = session.busy;
   if (session.installed === false) setMessage('pick-project-status', workAgents[agent] + ' 실행 앱을 찾지 못했습니다. 설정 → 에이전트에서 설치 안내를 확인해 주세요.', true);
 }
 
-function openPickProject() {
-  if (!picked.size) return;
-  pickProject = { ids: [...picked], folders: {}, busy: false };
-  $('pick-project-intent').value = '';
-  $('pick-project-agent').value = lastProjectAgent();
+function closePickProject(sent = false) {
+  const session = pickProject;
+  if (!session || (session.busy && !sent)) return;
+  if (session.direct) {
+    noteDraft.agent = $('pick-project-agent').value;
+    noteDraft.intent = $('pick-project-intent').value;
+    noteDraft.scroll = $('note-options').scrollTop;
+    $('note-picker').hidden = true;
+    $('calendar-workspace').classList.remove('collecting-notes');
+    if (sent) clearNoteDraft();
+  }
+  pickProject = null;
+  $('pick-project-dialog').close();
+  $('pick-project-dialog').classList.remove('note-side');
+  $('note-options').replaceChildren();
+  $('note-body').replaceChildren();
+  $('note-files').replaceChildren();
+  $('note-picker').inert = $('note-files').inert = false;
+  syncNoteButton();
+}
+function openPickProject(input) {
+  const direct = input === 'notes';
+  const ids = direct ? [] : [...picked];
+  if (pickProject || state.snapshot.showExternalAiWork === false || (!direct && !ids.length)) return;
+  if (direct && $('detail-panel').classList.contains('open')) {
+    closeDetail();
+    if ($('detail-panel').classList.contains('open')) return;
+  }
+  const session = pickProject = { ids, folders: direct ? noteDraft.folders : {}, busy: false, direct };
+  $('note-files').hidden = !direct;
+  $('note-operator').hidden = !direct;
+  $('batch-memo').checked = !direct && pickedTasks().some(task => task.memo?.trim());
+  $('batch-memo').parentElement.hidden = !$('batch-memo').checked;
+  $('pick-project-intent').value = direct ? noteDraft.intent : '';
+  $('pick-project-agent').value = (direct && noteDraft.agent) || lastProjectAgent();
   setMessage('pick-project-status', '');
-  $('pick-project-dialog').showModal();
+  const dialog = $('pick-project-dialog');
+  if (direct) {
+    const workspace = $('calendar-workspace');
+    workspace.append($('note-picker'), dialog);
+    workspace.classList.add('collecting-notes');
+    dialog.classList.add('note-side');
+    $('note-picker').hidden = false;
+    renderNoteOptions();
+    for (const choice of noteChoices.values()) void loadProjectNote(session, choice);
+    renderProjectNotes();
+    dialog.show();
+    $('note-options').scrollTop = noteDraft.scroll;
+    $('note-filter').focus({ preventScroll: true });
+  } else {
+    renderPickProject();
+    dialog.showModal();
+  }
   void loadPickProjects();
 }
-
+$('note-project').addEventListener('click', () => pickProject?.direct ? closePickProject() : openPickProject('notes'));
+$('note-filter').addEventListener('input', renderNoteOptions);
+$('note-stop').addEventListener('click', () => closePickProject());
+$('note-clear').addEventListener('click', () => {
+  if (!pickProject?.direct || pickProject.busy) return;
+  clearNoteDraft();
+  $('pick-project-intent').value = '';
+  setMessage('pick-project-status', '');
+  renderNoteOptions();
+  renderProjectNotes();
+});
+$('note-back').addEventListener('click', () => {
+  pickProject.read = null;
+  renderPickProject();
+});
+$('note-read-pick').addEventListener('click', () => toggleProjectNote(pickProject.read));
+$('pick-project-cancel').addEventListener('click', () => closePickProject());
+$('pick-project-dialog').addEventListener('cancel', e => { e.preventDefault(); closePickProject(); });
+document.addEventListener('keydown', e => {
+  if (!pickProject?.direct || document.querySelector('dialog:modal')) return;
+  if (e.key === 'Escape' && !e.isComposing) {
+    if (e.target === $('note-filter') && e.target.value) return;
+    e.preventDefault();
+    if (pickProject.read) $('note-back').click(); else closePickProject();
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+    e.preventDefault();
+    $('note-filter').select();
+    $('note-filter').focus();
+  }
+});
+$('main-tab-lesson').addEventListener('click', () => { if (pickProject?.direct) closePickProject(); });
 $('pick-project-agent').addEventListener('change', () => { setMessage('pick-project-status', ''); void loadPickProjects(); });
 $('pick-project-folder').addEventListener('change', async () => {
   const session = pickProject;
@@ -1112,21 +1380,24 @@ $('pick-project-folder').addEventListener('change', async () => {
   session.folders[agent] = folder;
   await loadPickProjects(folder);
 });
-$('pick-project-cancel').addEventListener('click', () => $('pick-project-dialog').close());
-$('pick-project-dialog').addEventListener('close', () => { pickProject = null; });
 $('pick-project-send').addEventListener('click', async () => {
   const session = pickProject;
-  if (!session || session.busy) return;
+  if (!session || session.busy || session.loading || $('pick-project-send').disabled || session.read) return;
   const agent = $('pick-project-agent').value;
   session.busy = true;
-  setMessage('pick-project-status', '쪽지와 첨부를 프로젝트에 복사하고 있습니다.');
+  setMessage('pick-project-status', session.direct ? 'MCP 공유 카드를 만들고 있습니다.' : '쪽지와 첨부를 프로젝트에 복사하고 있습니다.');
   renderPickProject();
   try {
-    const result = await api.startWorkProjectBatch(session.ids, { agent, folder: session.folder, instruction: $('pick-project-intent').value });
+    const selections = session.direct ? noteSelections() : undefined;
+    if (session.direct && !selections.length) return;
+    const result = await api.startWorkProjectBatch(selections?.map(s => s.id) || session.ids, {
+      selections, includeMemo: session.direct ? selections.some(item => item.includeMemo) : $('batch-memo').checked,
+      agent, folder: session.folder, instruction: $('pick-project-intent').value
+    });
     try { localStorage.setItem('calendar-project-agent', agent); } catch {}
     if (pickProject !== session) return;
-    $('pick-project-dialog').close();
-    picked.clear();
+    closePickProject(true);
+    if (!session.direct) picked.clear();
     renderPickBar();
     notice(result.message);
   } catch (error) {
@@ -1140,9 +1411,9 @@ $('pick-project-send').addEventListener('click', async () => {
 function setCalendarMode(agenda) {
   if (agenda) {
     $('calendar-view-settings').open = false;
-    $('calendar-view-settings').before($('add-today'));
+    $('calendar-view-settings').before($('note-project'));
   } else {
-    $('work-list-actions').append($('add-today'));
+    $('work-list-actions').append($('note-project'));
   }
   $('calendar-workspace').classList.toggle('agenda-mode',agenda);
   $('agenda').hidden = !agenda;
@@ -1940,6 +2211,8 @@ function renderLists() {
   // 대화방 후보(버린 것 포함)는 해야 할 것·알아 둘 것·끝낸 것에 넣지 않는다.
   const tasks = state.snapshot.tasks.filter(task => !task.candidate);
   const messages = state.snapshot.messages;
+  $('note-project').hidden = state.snapshot.showExternalAiWork === false || !messages.some(m => m.kind === 'note');
+  if ($('note-project').hidden && pickProject?.direct) closePickProject();
   const unread = new Set(messages.filter(message => message.unread).map(({ kind, id }) => `${kind}:${id}`));
   const byReceived = (a, b) => (b.datetime || '').localeCompare(a.datetime || '');
   const notesForReview = tasks.filter(needsNoteReview).sort(byReceived);
@@ -2232,6 +2505,17 @@ $('repeat-stop').addEventListener('click', async () => {
 
 // 편집 요약 줄의 펼침 상태(날짜 항목마다). 다시 그려도 유지한다.
 const editOpen = new WeakMap();
+// 직접 쓴 달력 이름은 업무 제목을 고쳐도 유지한다.
+function editedCalendarName(label) {
+  const oldTitle = state.detail?.task.title || '';
+  const follow = !label?.trim() || label === oldTitle.slice(0, taskModel.LABEL_MAX);
+  return (follow ? $('edit-title').value : label).trim().slice(0, taskModel.LABEL_MAX);
+}
+$('edit-title').addEventListener('input', () => {
+  for (const field of $('date-rows').querySelectorAll('.calendar-name-input')) {
+    field.placeholder = $('edit-title').value.trim().slice(0, taskModel.LABEL_MAX) || '업무 제목 사용';
+  }
+});
 
 
 
@@ -2345,10 +2629,12 @@ function renderDateRows() {
       updateEnd();
     });
     const label = element('input');
-    label.required = true;
+    label.className = 'calendar-name-input';
     label.maxLength = taskModel.LABEL_MAX;
     label.autocomplete = 'off';
-    label.value = entry.label;
+    const followsTitle = !entry.label || entry.label === task.title.slice(0, taskModel.LABEL_MAX);
+    label.placeholder = $('edit-title').value.trim().slice(0, taskModel.LABEL_MAX) || '업무 제목 사용';
+    label.value = followsTitle ? '' : entry.label;
     label.disabled = disabled;
     label.addEventListener('input', () => { entry.label = label.value; });
     const remove = button('button text-button small', '지우기');
@@ -2368,8 +2654,7 @@ function renderDateRows() {
     });
     const { field: timeField, presets, clockField, clock } = timePick;
     timeField.classList.add("date-field");
-
-
+    // 날짜와 달력 이름은 한 칸으로 묶고, 시각·교시 선택은 필요할 때 펼친다.
     const open = editOpen.get(entry) || {};
     editOpen.set(entry, open);
     const line = (name, part, panel) => {
@@ -2388,25 +2673,16 @@ function renderDateRows() {
     const whenPanel = element("div", "date-edit-when");
     date.setAttribute("aria-label", `날짜 ${index + 1} 날짜`);
     kind.setAttribute("aria-label", `날짜 ${index + 1} 구분`);
-    whenPanel.append(date, kind, endField);
+    const name = field('달력 이름', label);
+    name.classList.add('calendar-name-field');
+    name.firstChild.append(element('small', null, '비우면 업무 제목 사용'));
+    whenPanel.append(kind, date, endField);
     if (dates.length > 1) {
-      label.placeholder = "예: 결과 제출";
-      const name = field("이 날 할 일", label);
-      name.classList.add("edit-line-name-field");
-      remove.className = "button text-button small date-remove-text";
-      remove.textContent = "이 날짜 빼기";
-      remove.setAttribute("aria-label", `날짜 ${index + 1} 빼기`);
-      whenPanel.append(name, remove);
+      remove.className = 'button text-button small date-remove-text';
+      remove.textContent = '날짜 빼기';
+      whenPanel.append(remove);
     }
-    const when = line("언제", "when", whenPanel);
-    const whenText = () => {
-      const span = entry.kind === "기간" && entry.end ? " ~ " + shortDate(entry.end) : "";
-      return [entry.date ? shortDate(entry.date) + span : "날짜 고르기", KIND_NAMES[entry.kind], dates.length > 1 ? (entry.label || "이름 없음") : null].filter(Boolean).join(" · ");
-    };
-    const refreshWhen = () => { when.value.textContent = whenText(); };
-    whenPanel.addEventListener("input", () => setTimeout(refreshWhen));
-    whenPanel.addEventListener("change", () => setTimeout(refreshWhen));
-    refreshWhen();
+    whenPanel.addEventListener('input', () => renderRepeat(task, dates));
     const time = line("시간", "time", timeField);
 
     const suggest = entry.timeSuggest?.time ? element("div", "time-suggest") : null;
@@ -2432,7 +2708,7 @@ function renderDateRows() {
     clock.addEventListener("input", refreshTime);
     clock.addEventListener("change", () => { refreshTime(); if (clock.value) time.show(false); });
     refreshTime();
-    row.append(when.box, time.box);
+    row.append(name, whenPanel, time.box);
     return row;
   }));
 }
@@ -2500,6 +2776,7 @@ function enableForm() {
   if (!check.hidden) showCompletion(check, task.done === true, task.title);
   $('refine').disabled = state.demo || !state.detail?.note || task?.refining || state.dirty;
   $('reply-polish-open').disabled = state.dirty || state.saving;
+  if (noteAi) renderNoteAi();
   $('project-start-open').disabled = state.dirty || state.saving;
   $('work-edit-note').hidden = !state.dirty;
   $('repeat-skip').disabled = $('repeat-stop').disabled = state.saving || state.dirty;
@@ -2657,7 +2934,9 @@ function renderExternalAiWork(detail) {
   $('show-external-ai-work').checked = visible;
   $('mcp-settings-actions').hidden = !visible;
   $('guide-agent-video').hidden = !state.snapshot.agentGuideVideoAvailable;
+  $('reply-dock').hidden = !verifiedNote;
   $('reply-polish-open').hidden = !verifiedNote;
+  if (verifiedNote) syncReplyCaption(detail.task.id);
   $('project-start-open').hidden = !canUseNote;
   $('work-section').hidden = !canUseNote || !detail?.task || !!detail.task.chatSource;
   const activeTask = noteAi?.taskId || projectSession?.taskId;
@@ -2846,6 +3125,49 @@ function renderDetailEditor(task) {
   $('edit-form').classList.toggle('editing-details', editing);
 }
 
+function renderResultFiles(task) {
+  const files = task.resultFiles;
+  let section = $('task-result-files');
+  if (!files?.length) {
+    section?.remove();
+    return;
+  }
+  // Keep the active button and its keyboard focus on periodic detail refreshes.
+  const key = JSON.stringify([task.id, files]);
+  if (section?.dataset.key === key) return;
+  if (!section) {
+    section = element('section', 'detail-section');
+    section.id = 'task-result-files';
+    section.setAttribute('aria-labelledby', 'task-result-heading');
+    $('original-section').before(section);
+  }
+  section.dataset.key = key;
+  const heading = element('h3', 'detail-section-heading', '작성한 파일');
+  heading.id = 'task-result-heading';
+  const list = element('ul', 'attachment-list');
+  files.forEach(({ name, at }, index) => {
+    const row = element('li', 'attachment-item');
+    const open = button('button text-button small attachment-open');
+    open.append(attachmentName('attachment-label', name));
+    open.title = name + ' 열기';
+    open.setAttribute('aria-label', open.title);
+    open.addEventListener('click', async () => {
+      if (state.selected !== task.id || open.disabled) return;
+      open.disabled = true;
+      try {
+        await api.openResultFile(task.id, index, name, at);
+      } catch (error) {
+        if (state.selected === task.id) setMessage('detail-message', error.message, true);
+      } finally {
+        open.disabled = false;
+      }
+    });
+    row.append(open);
+    list.append(row);
+  });
+  section.replaceChildren(heading, list);
+}
+
 function renderDetail(detail, reset = false) {
   const { task, note, batch } = detail;
   state.detail = detail;
@@ -2872,7 +3194,8 @@ function renderDetail(detail, reset = false) {
   $('verify-badge').hidden = task.noteState !== 'unverified';
   $('refine').hidden = !task.noteId;
   const optionalMemo = !!(task.noteId || task.chatSource);
-  $('memo-label').textContent = optionalMemo ? '메모' : '내용';
+  $('memo-label').textContent = '메모';
+  $('edit-memo').placeholder = optionalMemo ? '답장에 포함되지 않는 내 메모' : '업무에 필요한 내용을 적으세요.';
   if ($('memo-field').dataset.task !== task.id || reset || !optionalMemo || $('edit-memo').value) {
     $('memo-field').dataset.task = task.id;
     $('memo-field').hidden = optionalMemo && !$('edit-memo').value;
@@ -2882,6 +3205,7 @@ function renderDetail(detail, reset = false) {
   const failure = task.refined === 'failed' && !task.refining
     ? `마지막 다듬기에 실패했습니다${task.refineFailure?.message ? `: ${task.refineFailure.message}` : '.'}` : '';
   setMessage('refine-note', task.noteId ? failure : '');
+  renderResultFiles(task);
   $('original-section').hidden = !task.noteId;
   renderNote(note, reset);
   renderNoteActions(detail.noteActions);
@@ -3294,6 +3618,7 @@ async function refreshDetail(reset = false, periodic = false) {
 let lastFocus;
 
 function openDetail(taskId, chatId, focusKey) {
+  if (pickProject?.direct) { if (pickProject.busy) return false; closePickProject(); }
   if (state.dirty && !window.confirm('저장하지 않은 변경을 버리시겠어요?')) return false;
   closeNoteAi();
   closeAttachmentSummary();
@@ -3976,7 +4301,7 @@ function showSettingsTab(tab, { focus = false } = {}) {
   }
   $('settings-body').setAttribute('aria-labelledby', `settings-tab-${settingsTab}`);
   $('settings-body').scrollTop = 0;
-  if (settingsTab === 'agents') void refreshProjectAgents();
+  if (settingsTab === 'agents') { void refreshProjectAgents(); void refreshChatAccess(); }
   try { localStorage.setItem('calendar-settings-tab', settingsTab); } catch {}
   if (settingsTab === 'about' && !state.demo) void loadBackupSizes();
 }
@@ -4024,6 +4349,71 @@ $('guide-agent-video').addEventListener('click', () => void api.openAiGuide('age
 
 
 const CLIENT_NAMES = { codex: 'Codex', claude: 'Claude Code' };
+// The share-card connection above stays independent. Only Apply writes a grant.
+let chatAccess, savingChatAccess = false, chatAccessLoad = 0;
+function showChatScope() {
+  const level = $('chat-access-level').value;
+  const edit = level === 'edit';
+  $('chat-access-scope').textContent = level === 'off'
+    ? '추가 검색과 편집을 끕니다. 위 연결을 쓰면 쪽지는 직접 공유한 원문과 선택한 첨부만 볼 수 있습니다.'
+    : 'AI가 수집된 쪽지 전체에서 원문·첨부와 업무 메모를 찾아 읽을 수 있습니다. 내용이 AI 서비스에 전달될 수 있습니다.' +
+      (edit ? ' 캘린더가 열려 있으면 업무·완료 상태와 수업도 바꿀 수 있습니다.' : ' 이 연결은 읽기 전용입니다.');
+  $('chat-access-send-row').hidden = $('chat-access-warning').hidden = !edit || !chatAccess.brity;
+  $('chat-access-send').disabled = savingChatAccess || !chatAccess.powerShell;
+  if (!edit) $('chat-access-send').checked = false;
+  $('chat-access-warning').textContent = !chatAccess.powerShell
+    ? '브리티 작성과 발송은 PowerShell 7 설치 후 캘린더를 다시 열어야 쓸 수 있습니다.'
+    : $('chat-access-send').checked
+      ? 'AI 앱이 발송할 수 있습니다. 채팅에서 받는 분·본문·첨부를 보고 보낼 때만 승인하세요. 승인 여부는 AI 앱이 판단합니다.'
+      : 'AI는 작성창까지만 열고, 보내기는 선생님이 브리티에서 누릅니다.';
+}
+function loadChatChoice() {
+  const client = $('chat-access-client').value;
+  const level = chatAccess.levels[client];
+  $('chat-access-level').value = level === 'send' ? 'edit' : level === 'error' ? 'off' : level;
+  $('chat-access-send').checked = level === 'send' && chatAccess.powerShell;
+  showChatScope();
+  const label = { off: '추가 연결 꺼짐', read: '검색 허용', edit: '검색과 편집 허용', send: '검색·편집·발송 허용',
+    error: '저장한 연결을 열지 못했습니다. 범위를 선택해 다시 적용하세요.' };
+  setMessage('chat-access-status', CLIENT_NAMES[client] + ' · ' + label[level], level === 'error');
+}
+async function refreshChatAccess() {
+  if (state.demo || savingChatAccess) return;
+  const version = ++chatAccessLoad;
+  try {
+    const info = await api.chatAccess();
+    if (!info || version !== chatAccessLoad || savingChatAccess) return;
+    chatAccess = info;
+    $('chat-access').hidden = false;
+    loadChatChoice();
+  } catch (error) { setMessage('mcp-connect-apps-status', error.message, true); }
+}
+$('chat-access-client').addEventListener('change', loadChatChoice);
+$('chat-access-level').addEventListener('change', showChatScope);
+$('chat-access-send').addEventListener('change', showChatScope);
+$('chat-access-apply').addEventListener('click', async () => {
+  if (!chatAccess || savingChatAccess) return;
+  const client = $('chat-access-client').value, level = $('chat-access-level').value;
+  const send = level === 'edit' && chatAccess.brity && chatAccess.powerShell && $('chat-access-send').checked;
+  savingChatAccess = true;
+  const controls = $('chat-access').querySelectorAll('select,button,input');
+  for (const field of controls) field.disabled = true;
+  setMessage('chat-access-status', '연결을 변경하고 있습니다.');
+  try {
+    const result = await api.applyChatAccess(client, level, send);
+    chatAccess.levels = result.status;
+    loadChatChoice();
+    setMessage('chat-access-status', CLIENT_NAMES[client] + (level === 'off'
+      ? result.removed ? ' 추가 연결을 껐습니다.' : ' 접근 권한을 거뒀습니다. AI 앱에 등록 이름이 남아 있을 수 있습니다.'
+      : '에 적용했습니다. AI 앱을 다시 열고 새 채팅에서 사용하세요.'));
+  } catch (error) { setMessage('chat-access-status', error.message, true); }
+  finally {
+    savingChatAccess = false;
+    for (const field of controls) field.disabled = false;
+    showChatScope();
+  }
+});
+
 const MCP_BAR_KEY = 'calendar-mcp-connect-later';
 function describeConnect(result) {
   const parts = [];
@@ -4767,7 +5157,15 @@ $('school-refresh').addEventListener('click', async () => {
 // 오늘 급식 칸: 누르면 메뉴를 한 줄에 하나씩 보이는 작은 창. 바깥을 누르거나 Esc면 닫힌다.
 function setMealOpen(open) {
   $('today-meal').setAttribute('aria-expanded', String(open));
-  $('meal-pop').hidden = !open;
+  const pop = $('meal-pop');
+  pop.hidden = !open;
+  if (open) {
+    pop.style.removeProperty('--meal-offset');
+    const rect=pop.getBoundingClientRect();
+    const zoom = Number(document.documentElement.style.zoom) || 1;
+    const shift = Math.max(8-rect.left, Math.min(0, window.innerWidth-8-rect.right));
+    pop.style.setProperty('--meal-offset', shift/zoom+'px');
+  }
 }
 $('today-meal').addEventListener('click', () => setMealOpen($('meal-pop').hidden));
 document.addEventListener('click', event => { if (!$('meal-box').contains(event.target)) setMealOpen(false); });
@@ -4792,18 +5190,20 @@ async function loadMeal() {
   const wanted = enabled ? `${school.office}-${school.code}-${today}` : '';
   if (state.mealKey === wanted) return;
   state.mealKey = wanted;
-  if (!enabled) { box.hidden = true; setMealOpen(false); return; }
+  setMealOpen(false);
+  box.hidden = true;
+  if (!enabled) return;
   try {
     const result = await api.meal(today);
     if (state.mealKey !== wanted) return;
     const meal = result?.meals?.find(item => item.kind === '중식') || result?.meals?.[0];
     box.hidden = !meal;
     if (!meal) return;
-    $('today-meal').replaceChildren(element('span', 'meal-label', '오늘 급식'), ' ', element('span', 'meal-items', meal.items.join(' · ')));
-    $('today-meal').title = '누르면 메뉴 전체';
+    $('today-meal').innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6"><path d="M8 6c2-2-2-2 0-4m5 4c2-2-2-2 0-4m5 4c2-2-2-2 0-4M4 12q0-4 4-4 4-3 8 0 4 0 4 4" /><path d="M2 12h20q-1 8-10 8T2 12" fill="currentColor" fill-opacity=".15"/><path d="M8 22h8"/></svg><span class="meal-label">오늘 급식</span><span class="meal-chevron" aria-hidden="true">⌄</span>';
+    $('today-meal').title = '오늘 급식 보기';
     const list = element('ul', 'meal-list');
-    list.append(...meal.items.map(item => element('li', null, item)));
-    $('meal-pop').replaceChildren(element('p', 'meal-pop-title', `${meal.kind === '중식' ? '오늘 급식' : meal.kind} · ${shortDate(today)}`), list,
+    list.append(...meal.items.map(mealRow));
+    $('meal-pop').replaceChildren(element('p', 'meal-pop-title', $('today-label').textContent + (meal.kind === '중식' ? '' : ' · ' + meal.kind)), list,
       ...(meal.kcal ? [element('p', 'meal-kcal', meal.kcal)] : []), element('p', 'meal-source', `${school.name} · 나이스`));
   } catch {
     // 쪽지에 변동이 없어도 급식은 10분 뒤 다시 확인한다.
@@ -5009,9 +5409,7 @@ async function saveDetail(type = state.editType) {
   state.saving = true;
   enableForm();
   const dates = type === '없음' ? undefined : editingDates().map(({ date, end, label, kind, done, time, received }) => ({ date, label, kind, ...(time && { time }), ...(kind === '까지' && { done: done === true }), ...(kind === '그날' && done === true && { done: true }), ...(kind === '그날' && received === true && { received: true }), ...(kind === '기간' && { end }) }));
-
-  const oldTitle = state.detail?.task.title;
-  if (dates?.length === 1 && $('edit-title').value.trim() !== oldTitle) dates[0].label = $('edit-title').value.trim().slice(0, taskModel.LABEL_MAX);
+  for (const entry of dates || []) entry.label = editedCalendarName(entry.label);
   const input = { title: $('edit-title').value, type, dates, memo: $('edit-memo').value, revision: state.revision };
   // 반복 회차의 제목·날짜를 바꾸면 뒤 회차도 같이 바꿀지 묻는다(뒤에 함께 바뀔 회차가 있을 때만).
   const saved = state.detail?.task;
@@ -5355,6 +5753,7 @@ $('candidate-accept').addEventListener('click', async () => {
   enableForm();
   const type = state.editType;
   const dates = editingDates().map(({ date, end, label, kind, time }) => ({ date, label, kind, ...(time && { time }), ...(kind === '까지' && { done: false }), ...(kind === '기간' && { end }) }));
+  for (const entry of dates) entry.label = editedCalendarName(entry.label);
   const input = { type, title: $('edit-title').value, dates, memo: $('edit-memo').value, revision: state.revision };
   const current = () => source ? state.forwardedDraft === source : id === state.selected;
   try {
@@ -5471,9 +5870,9 @@ $('add-date').addEventListener('click', () => {
   const dates = editingDates();
   if (dates.length >= taskModel.MAX_DATES) return;
   const last = dates.at(-1)?.date || key(new Date());
-  // 다음 날·이름 빈 채로 시작해 위 줄과 똑같아 보이지 않게(11/30). 새 줄은 "언제"를 펼쳐 둔다.
+  // 다음 날로 시작한다. 달력 이름을 비워 두면 저장 시 업무 제목을 따른다.
   dates.push({ date: nextDay(last), label: '', kind: '까지', done: false });
-  editOpen.set(dates.at(-1), { when: true });
+  editOpen.set(dates.at(-1), {});
   markDirty();
   renderDateRows();
   $('date-rows').querySelector('li:last-child .date-edit-when input')?.focus();
@@ -5487,7 +5886,7 @@ function openDetailEditor({ focusDate = false } = {}) {
   enableForm();
   if (focusDate && state.editType !== '없음') {
     if (!editingDates().length) $('add-date').click();
-    else $('date-rows').querySelector('input')?.focus();
+    else $('date-rows').querySelector('input[type=date]')?.focus();
   } else {
     $('edit-title').focus();
     $('edit-title').select();
@@ -5746,9 +6145,45 @@ function closeProject() {
   $('project-intent').value = '';
 }
 
+// Keep unsent text and the native picker grants in memory for this note only.
+const replyDrafts = new Map();
+const activeSends = new Set();
+const uncertainSends = new Set();
+function syncReplyCaption(id) {
+  const saved = replyDrafts.get(id);
+  $('reply-polish-open').textContent = activeSends.has(id) ? '보내는 중…' :
+    saved?.text || saved?.files.length ? '답장 이어쓰기' : '답장하기';
+}
+function rememberReply() {
+  if (!noteAi) return;
+  const id = noteAi.taskId;
+  const text = $('reply-intent').value;
+  const files = noteAi.files || [];
+  if (text || files.length) replyDrafts.set(id, { text, files, noteId:noteAi.noteId });
+  else replyDrafts.delete(id);
+  syncReplyCaption(id);
+}
+function replyAttachments(session) {
+  $('reply-picked').replaceChildren(...session.files.map(file => {
+    const row=element('li','attachment-item');
+    const remove=button('button text-button small','빼기');
+    remove.setAttribute('aria-label',file.name+' 빼기');
+    remove.onclick=()=>{
+      if(session.busy || !currentNoteAi(session)) return;
+      session.files=session.files.filter(f=>f.token!==file.token);
+      replyAttachments(session);
+      rememberReply();
+    };
+    row.append(element('span',null,file.name),remove);
+    return row;
+  }));
+}
+
 function closeNoteAi() {
   if (noteAi?.mode === 'reply') {
+    rememberReply();
     $('reply-fields').hidden = true;
+    $('reply-picked').replaceChildren();
     $('reply-polish-open').setAttribute('aria-expanded', 'false');
     $('reply-intent').value = '';
     clearReplyClarification(noteAi);
@@ -5781,22 +6216,33 @@ function renderNoteAi() {
     const { busy, clarification, polished } = noteAi;
     const provider = aiNames[state.snapshot.aiProvider];
     const draft = $('reply-intent').value.trim();
-    $('reply-intent-label').textContent = polished ? '답장 초안' : '어떻게 답하고 싶으세요?';
+    const direct = !!noteAi.direct;
+    const id=noteAi.taskId;
+    const pending=activeSends.has(id);
+    const blocked=uncertainSends.has(id);
+    $('reply-intent-label').textContent = (state.detail.note.sender || '보낸 분') + '에게 답장';
     $('reply-clarification').hidden = !clarification;
     $('reply-demo-hint').hidden = !state.demo;
-    $('reply-generate').hidden = !!clarification || (!provider && !state.demo);
-    $('reply-intent').readOnly = busy;
-    $('reply-generate').disabled = busy || !!clarification || !!state.demo || !provider || !draft;
-    $('reply-generate').textContent = polished ? '다시 다듬기' : '다듬기';
-    $('reply-generate').classList.toggle('primary', !polished);
+    $('reply-generate').hidden = !!clarification;
+    $('reply-intent').readOnly = busy || pending;
+    $('reply-generate').disabled = busy || pending || !!clarification || !!state.demo || draft.length>2000;
+    $('reply-generate').textContent = 'AI로';
+    $('reply-generate').title = !provider ? 'AI 연결 설정 열기' : draft ? '작성한 답장 다듬기' : '쪽지 원문으로 초안 쓰기';
+    $('reply-undo').hidden = noteAi.before === undefined;
+    $('reply-undo').disabled = busy || pending;
+    $('reply-attach').hidden = !direct;
+    $('reply-attach').disabled = busy || pending;
+    $('reply-send').hidden = !direct;
+    $('reply-send').disabled = busy || pending || blocked || !draft || draft.length>4000 || messengerBusy() || state.dirty || state.saving;
+    $('reply-send').textContent = pending ? '보내는 중…' : blocked ? '보낸함 확인' : '보내기';
+    $('reply-send').title = blocked ? '보냈는지 확인할 수 없어 다시 보내지 않습니다.' : '브리티에서 이 답장과 선택한 첨부를 바로 보냅니다';
     const canOpenMessenger = !!state.messenger.noteAction && !state.demo;
-    $('reply-copy').hidden = !polished || canOpenMessenger;
-    $('reply-copy').disabled = busy || !polished || !draft;
-    $('reply-open-messenger').hidden = !polished || !canOpenMessenger;
-    $('reply-open-messenger').disabled = busy || !polished || !draft || messengerBusy();
-    $('reply-open-messenger').title = state.messenger.noteAction === 'original' ? '문구를 복사하고 GOE 원문을 엽니다. 원문에서 답장을 눌러 붙여넣으세요.' : '답장 문구를 복사하고 메신저를 엽니다';
-    $('reply-open-messenger').textContent = state.messenger.noteAction === 'original' ? '복사하고 원문 보기'
-      : state.detail.noteActions?.forwarded ? '보낸 사람에게 답장' : '브리티에서 답장';
+    $('reply-copy').hidden = direct || canOpenMessenger;
+    $('reply-copy').disabled = busy || !draft;
+    $('reply-open-messenger').hidden = direct || !canOpenMessenger;
+    $('reply-open-messenger').disabled = busy || !draft || messengerBusy();
+    $('reply-open-messenger').title = '문구를 복사하고 메신저를 엽니다. 직접 붙여넣어 보내세요.';
+    $('reply-open-messenger').textContent = state.messenger.noteAction === 'original' ? '복사하고 원문 보기' : '복사하고 답장창 열기';
   }
 }
 
@@ -5815,7 +6261,7 @@ function openNoteAi(mode) {
   if (!expanded) return;
   if (existing?.taskId === task.id) {
     renderNoteAi();
-    (existing.clarification ? $('reply-clarification-question') : input).focus();
+    (existing.clarification ? $('reply-clarification-question') : input).focus({preventScroll:!project});
     return;
   }
   const session = { taskId: task.id, mode, busy: false };
@@ -5826,6 +6272,8 @@ function openNoteAi(mode) {
     $('project-agent').value = lastProjectAgent();
     void loadProjectChoices(session, state.snapshot.workProjectFolder || '');
     const files = note.attachments || [];
+    $('project-memo').checked = !!task.memo?.trim();
+    $('project-memo').parentElement.hidden = !$('project-memo').checked;
     $('project-files').hidden = !files.length;
     $('project-attachments').replaceChildren(...files.map(file => {
       const label = element('label', 'check-field small mcp-file');
@@ -5843,10 +6291,23 @@ function openNoteAi(mode) {
   } else {
     noteAi = session;
     input.maxLength = 2000;
+    session.noteId = note.id;
+    const saved = replyDrafts.get(task.id);
+    const restore = saved?.noteId === note.id;
+    session.files = restore ? saved.files : [];
+    input.value = restore ? saved.text : '';
+    replyAttachments(session);
+    if (!state.demo && state.messenger.noteAction!=='original') {
+      void api.manualReplyReady().then(ready=>{
+        if(!currentNoteAi(session))return;
+        session.direct=ready;
+        renderNoteAi();
+      }).catch(()=>{});
+    }
   }
   setMessage(project ? 'note-ai-status' : 'reply-inline-status', '');
   renderNoteAi();
-  input.focus();
+  input.focus({preventScroll:!project});
 }
 
 async function runNoteAi(mode, message, action) {
@@ -5876,6 +6337,7 @@ function clearReplyClarification(session) {
 function applyReplyDraft(session, text) {
   const input = $('reply-intent');
   const history = session.replyHistory ??= new Map();
+  session.before = input.value;
   history.set(input.value, !!session.polished);
   history.set(text, true);
   clearReplyClarification(session);
@@ -5916,6 +6378,61 @@ function showReplyClarification(session, result) {
 }
 
 $('reply-polish-open').addEventListener('click', () => openNoteAi('reply'));
+$('reply-collapse').addEventListener('click', () => {
+  rememberReply();
+  $('reply-fields').hidden = true;
+  $('reply-polish-open').setAttribute('aria-expanded','false');
+  $('reply-polish-open').focus({preventScroll:true});
+});
+$('reply-undo').addEventListener('click', () => {
+  if(!noteAi || noteAi.busy || noteAi.before===undefined)return;
+  $('reply-intent').value=noteAi.before;
+  delete noteAi.before;
+  noteAi.polished=false;
+  clearReplyClarification(noteAi);
+  renderNoteAi();
+  rememberReply();
+});
+$('reply-attach').addEventListener('click', () => void runNoteAi('reply','',async session=>{
+  const chosen=await api.pickReplyFiles(session.taskId);
+  if(!currentNoteAi(session))return;
+  for(const file of chosen) {
+    if (session.files.some(f=>f.name.toLowerCase()===file.name.toLowerCase())) {
+      setMessage('reply-inline-status','같은 이름의 첨부가 있습니다. 기존 파일을 빼고 다시 골라 주세요.',true);
+    } else session.files.push(file);
+  }
+  replyAttachments(session);
+  rememberReply();
+}));
+$('reply-send').addEventListener('click', () => void runNoteAi('reply','브리티에서 보내고 있습니다.',async session=>{
+  const id=session.taskId;
+  const text=$('reply-intent').value.trim();
+  if (!text || !session.direct || activeSends.has(id) || uncertainSends.has(id) || state.dirty || state.saving) return;
+  activeSends.add(id);
+  rememberReply();
+  let result;
+  try {
+    result=await api.sendManualReply(id,state.revision,text,session.files.map(f=>f.token));
+  } finally { activeSends.delete(id); }
+  const sent=['sent','sent_not_completed'].includes(result.status);
+  const failed=result.status==='not_sent';
+  if (!sent && !failed) uncertainSends.add(id);
+  const message=sent ? (result.completed ? '답장을 보내고 회신 업무를 완료했습니다.' :
+    result.status==='sent_not_completed' ? '답장을 보냈습니다. 변경된 업무는 그대로 두었습니다.' : '답장을 보냈습니다.') :
+    failed ? '보내지 못했습니다. 브리티 작성창과 첨부를 확인해 주세요.' :
+    '발송 여부를 확인할 수 없습니다. 다시 보내기 전에 브리티 보낸 쪽지함을 확인하세요.';
+  if(sent) replyDrafts.delete(id);
+  if (noteAi?.taskId===id) {
+    if (sent) {
+      noteAi.files=[]; $('reply-intent').value=''; closeNoteAi();
+    } else {
+      setMessage('reply-inline-status',message,true);
+      renderNoteAi();
+    }
+    syncReplyCaption(id);
+  }
+  if(sent || noteAi!==session || $('reply-fields').hidden) notice(message);
+}));
 $('project-start-open').addEventListener('click', () => openNoteAi('project'));
 $('reply-intent').addEventListener('input', event => {
   if (noteAi) {
@@ -5927,15 +6444,16 @@ $('reply-intent').addEventListener('input', event => {
   }
   renderNoteAi();
 });
-$('reply-generate').addEventListener('click', () => void runNoteAi('reply', '답장 문장을 다듬고 있습니다.', async session => {
-  const result = await api.polishReply(session.taskId, $('reply-intent').value.trim());
+$('reply-generate').addEventListener('click', () => void runNoteAi('reply', '답장을 작성하고 있습니다.', async session => {
+  if (!aiNames[state.snapshot.aiProvider]) { setMessage('reply-inline-status',''); openSettings('ai'); return; }
+  const result = await api.polishReply(session.taskId, $('reply-intent').value.trim() ||
+    '받은 쪽지를 바탕으로 짧은 답장 초안을 써 주세요. 확인되지 않은 사실이나 참석 여부, 약속을 지어내지 말고 결정이 필요하면 선택지를 주세요.');
   if (!currentNoteAi(session)) return;
   if (result.kind === 'clarification') showReplyClarification(session, result);
   else applyReplyDraft(session, result.text);
 }));
 async function copyPolishedReply(openMessenger) {
   await runNoteAi('reply', '', async session => {
-    if (!session.polished) return;
     const text = $('reply-intent').value.trim();
     if (!text) return;
     await api.copyText(text);
@@ -6000,7 +6518,7 @@ $('project-start').addEventListener('click', () => void runNoteAi('project', '�
   const attachments = Array.from($('project-attachments').querySelectorAll('input:checked'), input => ({
     index: Number(input.value), name: input.dataset.name
   }));
-  const result = await api.startWorkProject(session.taskId, { agent, folder: session.folder, attachments, instruction: $('project-intent').value });
+  const result = await api.startWorkProject(session.taskId, { agent, folder: session.folder, attachments, includeMemo: $('project-memo').checked, instruction: $('project-intent').value });
   try { localStorage.setItem('calendar-project-agent', agent); } catch {}
   if (!currentNoteAi(session)) return;
   closeProject();
@@ -6217,7 +6735,9 @@ function fitPanes(viewWidth, narrow) {
   // 자세히는 달력 위에 덮는다. 기본 폭은 달력의 주말 두 칸(+오른쪽 여백), 넓혀도 달력의 절반까지만.
   const calendarWidth = viewWidth - list - divider;
   const weekend = (calendarWidth - 36) * 2 / 7 + 18;
-  const detailMax = () => narrow ? Math.min(700, viewWidth - 72) : Math.max(detailMin, Math.min(700, calendarWidth * .5));
+  const detailMax = () => workspace.classList.contains('agenda-mode')
+    ? Math.max(detailMin, Math.min(700, viewWidth - 570))
+    : narrow ? Math.min(700, viewWidth - 72) : Math.max(detailMin, Math.min(700, calendarWidth * .5));
   const detail = clamp(paneWidths.detail ?? (narrow ? 440 : Math.max(360, weekend)), detailMin, detailMax());
   // 달력 머리(달·범례·‹ 오늘 ›)는 가리지 않는다: 자세히는 그 아래, 요일 줄부터 덮는다.
   const header = document.querySelector('.calendar-header');

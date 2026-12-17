@@ -1,0 +1,112 @@
+/* 남은 일. 우측 자세히 너비를 먼저 제외한 뒤 날짜·기한 없는 업무 열을 배치한다. */
+#calendar-workspace.agenda-mode #agenda {
+  container-name:agenda; container-type:inline-size; padding:4px 10px 20px;
+  max-width:1260px; min-width:0;
+}
+html:not(.tiny) #calendar-workspace.agenda-mode:has(#detail-panel.open) #agenda {
+  align-self:start; width:calc(100% - var(--detail-pane-width) - 12px);
+  margin-inline-start:auto; margin-inline-end:calc(var(--detail-pane-width) + 12px);
+  padding-inline:4px 8px;
+}
+#agenda .agenda-heading { font-size:20px; margin:6px 0 14px; letter-spacing:-.03em }
+#agenda .agenda-content { display:grid; grid-template-columns:minmax(0,1fr) minmax(200px,32%); gap:clamp(12px,2vw,26px) }
+#agenda .agenda-content:not(:has(.agenda-side > *)) { grid-template-columns:minmax(0,1fr) }
+#agenda .agenda-side:empty { display:none }
+#agenda .agenda-side {
+  display:grid; gap:16px; align-content:start; align-items:start; min-width:0;
+  padding:14px; border-radius:10px; background:color-mix(in srgb,var(--ink) 4%,var(--sheet));
+}
+#agenda .agenda-side .agenda-section {
+  min-width:0; margin:0; background:var(--sheet); border:1px solid var(--rule);
+  border-radius:7px; padding:0 10px 2px;
+}
+#agenda .agenda-side .agenda-section h3 {
+  font-size:14px; display:flex; flex-wrap:wrap; gap:2px 6px; justify-content:space-between;
+  border-bottom:1px solid var(--rule); align-items:baseline; padding:9px 0;
+}
+#agenda .agenda-side .agenda-section h3 small { margin:0; font-size:12px }
+#agenda .agenda-side .agenda-item:last-child { border-bottom:0 }
+#agenda .agenda-side .agenda-item { grid-template-columns:minmax(0,1fr) auto; gap:4px }
+#agenda .agenda-side .agenda-row { padding-block:8px; line-height:1.45 }
+#agenda .agenda-side .agenda-action { overflow-wrap:anywhere }
+#agenda .agenda-side .agenda-caption { color:var(--ink-2); line-height:1.35 }
+#agenda .agenda-side .agenda-caption.stale { color:var(--overdue) }
+#agenda .agenda-week > h3, #agenda .agenda-overdue h3 { font-size:16px; border-bottom:1px solid var(--rule-strong) }
+#agenda .agenda-day.today .agenda-date em { font-size:12px }
+#agenda .agenda-grid .agenda-row { grid-template-columns:78px minmax(0,1fr) minmax(48px,16%); gap:6px }
+#agenda .agenda-grid { grid-template-columns:minmax(0,1fr) auto; gap:4px }
+#agenda .agenda-item:has(.agenda-row[aria-pressed=true]) { background:var(--selected); box-shadow:inset 3px 0 var(--ink); border-radius:4px }
+#agenda .agenda-item:has(.agenda-pick[aria-pressed=true]) { background:var(--selected) }
+#agenda.pick-on .agenda-item { padding-inline-start:48px }
+#agenda .agenda-item button.agenda-pick {
+  background:transparent; color:var(--ink-2); width:42px; height:27px; margin:-13px 0 0;
+  border:1px solid var(--rule); border-radius:5px; padding:0; font:inherit; font-size:12px;
+  white-space:nowrap; position:absolute; left:3px; cursor:pointer;
+}
+#agenda .agenda-item button.agenda-pick[aria-pressed=true] { color:var(--sheet); background:var(--ink) }
+#agenda .agenda-pickbar { flex-wrap:wrap; border-color:var(--rule-strong); border-radius:7px; box-shadow:0 -4px 12px #0001 }
+#agenda .agenda-pickbar > span { white-space:nowrap }
+#agenda .agenda-pickbar .button { min-height:32px }
+#agenda .agenda-item:focus-within .agenda-pick { opacity:1 }
+@media (hover:none) { #agenda .agenda-item .agenda-pick { opacity:1 } }
+@container agenda (max-width:850px) {
+  #agenda .agenda-content { gap:12px; grid-template-columns:minmax(0,1fr) minmax(198px,35%) }
+  #agenda .agenda-side { padding:7px; gap:10px }
+  #agenda .agenda-side .agenda-section { padding-inline:7px }
+  #agenda .agenda-grid .agenda-row { grid-template-columns:66px minmax(0,1fr); gap:1px 7px }
+  #agenda .agenda-kind { grid-column:2; white-space:normal }
+  #agenda .agenda-grid .agenda-time { white-space:normal; overflow-wrap:anywhere }
+  #agenda.pick-on .agenda-side .agenda-item { padding-inline-start:0 }
+  #agenda .agenda-side .agenda-item .agenda-row { grid-row:1 / span 2; grid-column:1 }
+  #agenda .agenda-side .agenda-item .agenda-process { grid-column:2; grid-row:1 }
+  #agenda .agenda-side .agenda-item .agenda-pick { position:static; margin:0; grid-row:2; grid-column:2; justify-self:end }
+}
+@container agenda (max-width:600px) {
+  #agenda .agenda-content { gap:8px; grid-template-columns:minmax(0,1fr) minmax(158px,39%) }
+  #agenda .agenda-side { padding:4px }
+  #agenda .agenda-side .agenda-section { padding-inline:4px }
+  #agenda .agenda-grid .agenda-row { display:flex; flex-direction:column; align-items:flex-start; gap:1px }
+  #agenda .agenda-grid .agenda-time { flex-basis:auto; font-size:12px }
+  #agenda .agenda-grid .agenda-action { font-size:14px }
+  #agenda .agenda-grid .agenda-kind { font-size:12px }
+  #agenda .agenda-side .agenda-action { -webkit-line-clamp:3 }
+}
+@container agenda (max-width:340px) {
+  #agenda .agenda-content { display:flex; flex-direction:column }
+  #agenda .agenda-side { order:-1 }
+}
+:root:is([data-skin=contrast],[data-skin=retro],[data-skin=news],[data-skin=brutal]) #agenda .agenda-side .agenda-section {
+  border-color:var(--rule-strong); border-radius:2px;
+}
+/* 편집 중 업무 제목, 날짜별 달력 이름, 반복을 구분한다. */
+#detail-panel #important { flex-wrap:wrap; max-width:100%; gap:4px }
+#detail-panel #important > button { padding:4px 8px; min-height:29px; border:1px solid var(--rule); border-radius:6px; font-size:13px }
+#detail-panel #important > button[aria-pressed=true] { border-color:transparent }
+#detail-panel .editing-details .task-status-row:has(#important:not([hidden])) { display:flex }
+#detail-panel .editing-details .task-status-row > :not(#important) { display:none }
+#detail-panel .editing-details .title-field { display:grid; grid-template-columns:minmax(0,1fr); gap:5px; border:0; padding:0 }
+#detail-panel .editing-details .title-field label { font-weight:650; color:var(--ink) }
+#detail-panel .editing-details #edit-title { border:1px solid var(--rule); border-radius:6px; background:var(--sheet); color:var(--ink) }
+#detail-panel .editing-details #date-rows { gap:10px }
+#detail-panel .editing-details .date-row {
+  background:color-mix(in srgb,var(--ink) 4%,var(--sheet)); border:1px solid var(--rule);
+  padding:10px; border-radius:8px; gap:8px; grid-template-columns:minmax(0,1fr)
+}
+#detail-panel .editing-details .calendar-name-field > span {
+  display:flex; align-items:baseline; flex-wrap:wrap; gap:2px 6px; justify-content:space-between;
+  font-size:13px; color:var(--ink); font-weight:650;
+}
+#detail-panel .calendar-name-field small { font-size:12px; color:var(--ink-2); font-weight:400 }
+#detail-panel .editing-details .date-edit-when { gap:6px }
+#detail-panel .editing-details .date-edit-when > select { flex:0 0 73px }
+#detail-panel .editing-details .date-edit-when > input { flex:1 1 130px }
+#detail-panel .editing-details .date-row :is(select,input) { min-width:0; border:1px solid var(--rule); border-radius:5px; color:var(--ink); background:var(--sheet) }
+#detail-panel .editing-details .date-row input::placeholder { color:var(--ink-2); opacity:1 }
+#detail-panel .editing-details .date-row .edit-line { border:0 }
+#detail-panel .editing-details .date-row .edit-line-head { min-height:30px; grid-template-columns:75px minmax(0,1fr) 14px }
+#detail-panel .editing-details .date-row .edit-line-panel { padding:2px 0 }
+#detail-panel .editing-details #repeat-edit { display:flex!important; justify-content:space-between; padding:0; border:0; margin:0 }
+#detail-panel .editing-details #repeat-edit[hidden] { display:none!important }
+#detail-panel .editing-details #repeat-select { min-height:32px; padding-inline:8px; background:var(--sheet); border:1px solid var(--rule); border-radius:5px }
+#detail-panel .editing-details #add-date { margin:0 }
+#detail-panel .editing-details .date-row .date-remove-text { margin-inline-start:auto }

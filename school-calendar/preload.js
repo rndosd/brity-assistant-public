@@ -10,6 +10,9 @@ async function invoke(channel, ...values) {
 
 contextBridge.exposeInMainWorld('calendar', {
   load: () => invoke('calendar:load'),
+  manualReplyReady: () => invoke('calendar:manual-reply-ready'),
+  pickReplyFiles: taskId => invoke('calendar:pick-reply-files', taskId),
+  sendManualReply: (taskId, revision, body, tokens = []) => invoke('calendar:send-manual-reply', taskId, revision, body, tokens),
   refresh: () => invoke('calendar:refresh'),
   detail: id => invoke('calendar:detail', id),
   search: query => invoke('calendar:search', String(query ?? '')),
@@ -105,6 +108,7 @@ contextBridge.exposeInMainWorld('calendar', {
   openRules: () => invoke('calendar:rules'),
   attachmentSummary: (id, index, expectedName) => invoke('calendar:attachment-summary', id, index, expectedName),
   summarizeAttachment: (id, index, expectedName) => invoke('calendar:summarize-attachment', id, index, expectedName),
+  openResultFile: (id, index, name, at) => invoke('calendar:open-result-file', id, index, name, at),
   openAttachment: (id, index, reveal, archive) => invoke('calendar:attachment', id, index, reveal, archive),
   relinkAttachment: (id, index) => invoke('calendar:attachment-relink', id, index),
   projectAgentStatus: () => invoke('calendar:project-agent-status'),
@@ -120,6 +124,8 @@ contextBridge.exposeInMainWorld('calendar', {
   mcpOpen: id => invoke('calendar:mcp-open', id),
   mcpCopySetup: format => invoke('calendar:mcp-copy-setup', format),
   mcpClientsStatus: () => invoke('calendar:mcp-clients-status'),
+  chatAccess: () => invoke('calendar:chat-access'),
+  applyChatAccess: (client, level, allowSend) => invoke('calendar:apply-chat-access', client, level, allowSend),
   mcpClientsConnect: () => invoke('calendar:mcp-clients-connect'),
   aiInboxTake: () => invoke('calendar:ai-inbox-take'),
   delegateAgentWork: (id, input) => invoke('calendar:agent-work-start', id, input),

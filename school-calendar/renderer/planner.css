@@ -1,0 +1,117 @@
+/* Common layout for the calendar, note and in-place reply. Skin textures and fonts
+   continue to come from the installed theme and the user's text preferences. */
+:root { --pl-accent:#16695f; --pl-corner:6px; --pl-line:color-mix(in srgb,var(--ink) 16%,var(--sheet)); --pl-size:19px }
+:root[data-skin=diary] { --pl-accent:#923f33; --pl-size:20px; --pl-corner:3px }
+:root[data-skin=cute] { --pl-accent:#285e59; --pl-corner:12px }
+:root[data-skin=woodland] { --pl-accent:#345a3c; --pl-corner:8px; --pl-size:20px }
+:root[data-skin=evening] { --pl-accent:#bacbff; --pl-corner:8px; --pl-size:20px }
+:root[data-skin=contrast] { --pl-accent:var(--ink); --pl-line:var(--ink); --pl-corner:0px }
+:root[data-skin=brutal] { --pl-accent:#141415; --pl-size:18px; --pl-line:#dedbd6 }
+:root[data-skin=retro] { --pl-accent:#000080; --pl-corner:0px; --pl-size:18px }
+:root[data-skin=news] { --pl-accent:#97221e; --pl-corner:0px; --pl-size:20px }
+:root[data-skin=nacre] { --pl-accent:#b3ece1; --pl-corner:9px }
+:root[data-skin=linen] { --pl-accent:#8b3f40; --pl-corner:7px }
+:root[data-skin=glass] { --pl-accent:var(--ink); --pl-corner:5px }
+:root[data-skin=chalk] { --pl-accent:var(--ink); --pl-size:23px; --pl-corner:4px }
+:root[data-skin] .header-actions {align-items:center;gap:7px}
+#today-label {white-space:nowrap;font-size:13px; font-variant-numeric:tabular-nums; margin-right:6px}
+#add-today {white-space:nowrap}
+body:has(#main-tab-lesson[aria-pressed=true]) #add-today, .narrow #today-label {display:none}
+:root[data-skin] #calendar-workspace .calendar-header {gap:6px 10px;align-items:center;min-height:54px}
+:root[data-skin] #calendar-workspace .calendar-header :is(.month-number,.year,.calendar-date)::after,
+:root[data-skin] #calendar-workspace .calendar-header :is(.month-number,.year,.calendar-date)::before,
+:root[data-skin] #calendar-workspace .calendar-header::before,
+:root[data-skin] #calendar-workspace .calendar-header::after {content:none}
+:root[data-skin] #month-title {font-size:36px;line-height:1.1;letter-spacing:-.045em;text-shadow:none}
+:root[data-skin] #year-label {font-size:13px;white-space:nowrap}
+#calendar-workspace .calendar-header .calendar-mode {order:4;flex:none}
+#calendar-workspace .calendar-header .calendar-date {margin-inline-end:auto}
+#calendar-workspace .calendar-view-actions {margin-inline-start:0}
+#calendar-workspace .header-meal {flex:0 0 auto;max-width:none;min-width:fit-content;padding:0}
+#today-meal {display:inline-flex;gap:5px;align-items:center;white-space:nowrap;padding:5px 8px;color:var(--ink);background:var(--sheet);border:1px solid var(--pl-line);border-radius:var(--pl-corner);box-shadow:none;font:inherit;font-size:13px}
+#today-meal .meal-label {color:inherit;font-weight:600}
+#today-meal svg {width:20px;height:20px;flex:none}
+#today-meal:is(:hover,[aria-expanded=true]) {background:var(--selected);border-color:var(--ink-2)}
+#today-meal[aria-expanded=true] .meal-chevron {transform:rotate(180deg)}
+#meal-pop {top:calc(100% + 5px);left:auto;right:0;translate:var(--meal-offset,0) 0;min-width:212px;width:max-content;max-width:min(335px,90vw);max-height:min(520px,60vh);overflow:auto;z-index:12;background:var(--sheet);color:var(--ink);border:1px solid var(--pl-line);border-radius:var(--pl-corner);box-shadow:0 6px 24px #17171426;padding:12px 15px}
+#meal-pop .meal-pop-title {color:inherit;text-align:center;border-block-end:1px solid var(--pl-line);padding-bottom:8px;margin-bottom:7px}
+#meal-pop .meal-list {padding:0;list-style:none;margin:0;display:grid;gap:3px}
+#meal-pop .meal-list li {display:flex;align-items:center;gap:11px;border:0;padding:3px 0;line-height:1.4;font-size:14px;overflow-wrap:anywhere}
+#meal-pop li svg {width:31px;height:31px;flex:none}
+#meal-pop .meal-source,#meal-pop .meal-kcal {font-size:12px;color:var(--ink-2)}
+#calendar-list-pane {display:flex;flex-direction:column}
+#calendar-list-pane > * {flex-shrink:0}
+#calendar-list-pane .list-search {order:-3}
+#calendar-list-pane .list-tabs {order:-2;margin-bottom:6px}
+#work-list-actions {order:-1;display:flex;justify-content:flex-end;min-height:0;margin:2px 0 6px}
+#work-list-actions:has(#note-project[hidden]) {display:none}
+#work-list-actions #note-project {min-height:28px;font-weight:600;box-shadow:none}
+#calendar-workspace.agenda-mode #calendar-list-pane {display:none}
+:root[data-skin] #detail-panel {scrollbar-gutter:stable;padding:14px 15px 0 18px;overflow-anchor:none}
+#detail-panel.open:has(#reply-dock:not([hidden])) {display:flex;flex-direction:column}
+#detail-panel.open > * {flex-shrink:0;min-width:0}
+#detail-panel #detail-content {padding-bottom:18px}
+#detail-panel #task-title-view {font-size:var(--pl-size);letter-spacing:-.035em;line-height:1.42;overflow-wrap:anywhere}
+#detail-panel #original-section .paper {font-size:14px;line-height:1.7;overflow-wrap:anywhere}
+#detail-panel :is(.original,.formatted) {font-size:14px;line-height:1.7;letter-spacing:normal}
+#detail-panel :is(#edit-memo,#reply-intent) {line-height:1.6;font-size:14px;resize:vertical}
+#detail-panel #edit-memo {field-sizing:content;min-height:60px;max-height:38vh;overflow:auto}
+#detail-panel #work-section:not(:has(#project-fields:not([hidden]),#work-edit-note:not([hidden]),#work-message:not([hidden]))) {display:none}
+#detail-panel #reply-dock {position:sticky;bottom:0;z-index:3;margin-top:auto;background:var(--sheet);color:var(--ink);border-top:1px solid var(--pl-line);padding:10px 0 13px;max-height:65%;overflow-y:auto}
+#reply-dock .note-footer,#reply-dock .reply-caption,#reply-dock .reply-actions {display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:space-between}
+#reply-dock:has(#reply-fields:not([hidden])) .note-footer {display:none}
+#reply-dock #reply-fields {padding:0;margin:0;border:0;background:transparent;box-shadow:none}
+#reply-dock #reply-intent-label {min-width:0;flex:1;overflow-wrap:anywhere;font-weight:650;margin:0;color:inherit}
+#reply-dock #reply-intent {margin:5px 0 7px;display:block;width:100%;max-height:27vh;min-height:68px;padding:8px 10px;border-radius:var(--pl-corner);background:var(--sheet);color:var(--ink);border:1px solid var(--rule)}
+#reply-dock .reply-actions {justify-content:flex-start;gap:5px}
+#reply-dock .reply-actions .primary {margin-inline-start:auto}
+#reply-dock button {min-height:30px;font-size:13px;padding:4px 8px;white-space:nowrap}
+#reply-picked:empty {display:none}
+#reply-picked li {display:flex;gap:5px;align-items:center;justify-content:space-between}
+#reply-picked span {overflow-wrap:anywhere;min-width:0}
+#reply-dock #reply-inline-status {margin:6px 0 0;line-height:1.45}
+#detail-panel:has(#reply-fields:not([hidden])) {scroll-padding-bottom:230px}
+#detail-panel:has(#reply-fields:not([hidden])) #detail-content {padding-bottom:20px}
+:root[data-skin=brutal] #calendar-workspace :is(.button,.list-tabs,.paper,.task-title-view,.note-reply-actions,.todo,.detail-panel,.month) {box-shadow:none;border-width:1px}
+:root[data-skin=brutal] .app-header {border-bottom:1px solid #b8cd8b}
+:root[data-skin=brutal] .app-header .button {box-shadow:1px 1px #171719;border-width:1px}
+:root[data-skin=brutal] #calendar-workspace .calendar {background:#fff}
+:root[data-skin=brutal] #calendar-workspace .weekdays span {background:#fff;color:#191919;border-bottom:1px solid var(--pl-line)}
+:root[data-skin=brutal] #calendar-workspace .weekdays .weekday-sun {color:var(--red)}
+:root[data-skin=brutal] #calendar-workspace .weekdays .weekday-sat {color:var(--blue)}
+:root[data-skin=brutal] #month {gap:1px;border:0;background:var(--pl-line);box-shadow:none}
+:root[data-skin=brutal] #month .day {background:#fff;border:0}
+:root[data-skin=brutal] #month .day.adjacent {background:#faf9f6}
+:root[data-skin=brutal] #month .day.is-today .day-number {background:#ffd955;color:#141414;border:1.5px solid #141414;border-radius:5px}
+:root[data-skin=brutal] #calendar-list-pane {background:#fbf8f1;border-right:1px solid var(--pl-line)}
+:root[data-skin=brutal] #calendar-list-pane .list-tabs {gap:5px;border:0;background:none;border-radius:0;box-shadow:none}
+:root[data-skin=brutal] #calendar-list-pane .list-tabs button {border:1px solid #dbd7cf;background:white;border-radius:5px;padding:7px 8px}
+:root[data-skin=brutal] #calendar-list-pane .list-tabs button[aria-selected=true] {color:#151515;background:#bba4ff;border:1px solid #141414;box-shadow:1px 1px #141414}
+:root[data-skin=brutal] #detail-panel {border-left:1px solid var(--pl-line);box-shadow:-5px 0 16px #0001}
+:root[data-skin=brutal] #detail-panel .paper {background:#fffdf8;border-color:var(--pl-line);box-shadow:none}
+:root[data-skin=brutal] #detail-panel #task-title-view {background:#f0f9dc;border:0;box-shadow:none;padding:9px 10px}
+:root[data-skin=brutal] #detail-panel #task-title-view::after {content:none}
+:root:is([data-skin=diary],[data-skin=cute],[data-skin=woodland],[data-skin=linen]) #detail-panel .paper {border-color:var(--pl-line);box-shadow:0 2px 4px #4526120a}
+:root:is([data-skin=evening],[data-skin=nacre]) #detail-panel :is(.original-meta,.small-note) {color:var(--ink-2)}
+:root:is([data-skin=evening],[data-skin=nacre],[data-skin=chalk]) #reply-dock {box-shadow:0 -6px 12px #0001}
+:root[data-skin=news] #reply-dock {border-top:3px double var(--ink)}
+:root[data-skin=contrast] #reply-dock {border-top:2px solid var(--ink)}
+:root[data-skin=minimal] #detail-panel #task-title-view {font-weight:650;letter-spacing:-.035em}
+:root:not([data-skin=retro],[data-skin=contrast]) #reply-dock .button {border-radius:var(--pl-corner)}
+:root[data-skin=retro] #reply-dock textarea {background:white;color:black}
+:root[data-skin=glass] #reply-dock {border-top:2px solid var(--ink)}
+#calendar-workspace :focus-visible {outline:2px solid currentColor;outline-offset:2px}
+@media(max-width:960px){#calendar-workspace .calendar-header {gap:4px}#calendar-workspace .calendar-header #month-title {font-size:28px}#today-meal {padding:4px}#today-meal .meal-chevron {display:none}}
+:root[data-skin=retro] #detail-panel .detail-heading {margin: -14px -15px 10px -18px;padding-inline:15px}
+:root[data-skin] #detail-panel .detail-controls {min-width:0;flex-wrap:wrap}
+:root[data-skin] #detail-panel #reply-dock .button {max-width:100%}
+:root[data-skin] #detail-panel #reply-dock .reply-caption label {display:block}
+:root[data-skin] #detail-panel #reply-dock .reply-caption .button {flex:none}
+:root[data-skin] #detail-panel #reply-dock .reply-caption {flex-wrap:nowrap}
+:root[data-skin] #detail-panel #reply-dock #reply-intent {box-sizing:border-box}
+:root[data-skin] #detail-panel #reply-dock #reply-intent:focus-visible {outline-offset:-2px}
+:root[data-skin] #calendar-list-pane .setup-note {font-size:12px;line-height:1.55}
+:root[data-skin] #calendar-list-pane .list-view {min-height:0}
+:root[data-skin] #work-list-actions:has(#note-project[hidden]) {display:none}
+:root[data-skin] #detail-panel :is(#reply-dock,#detail-content)[hidden] {display:none}
+:root[data-skin] #detail-panel #reply-dock .reply-actions {max-width:100%}

@@ -733,6 +733,13 @@ test('채팅에서 보낸 할 일은 바로 달력에 들어가고, 같은 업�
   assert.equal(reopened.snapshot().tasks.length, 2);
   const receipt = JSON.parse(await fs.readFile(path.join(brity.inboxRoot, first + '.json'), 'utf8'));
   assert.deepEqual(receipt, { id: first, fingerprint: 'a'.repeat(64), status: 'registered', count: 1 });
+  assert.deepEqual(await brity.takeInbox(reopened), []);
+  assert.equal(brity.receipts.size, 2);
+  assert.deepEqual(await brity.takeInbox(reopened), []);
+  await queue(brity, first, '2026-11-25T17:10:00.0000000Z', [report]);
+  assert.deepEqual(await brity.takeInbox(reopened), []);
+  assert.equal(JSON.parse(await fs.readFile(path.join(brity.inboxRoot, first + '.json'), 'utf8')).status, 'registered');
+  assert.equal(reopened.snapshot().tasks.length, 2);
   // GOE판 묶음은 GOE판이 가져간다.
   assert.equal(JSON.parse(await fs.readFile(path.join(goe.inboxRoot, second + '.json'), 'utf8')).status, 'queued');
 });
@@ -749,6 +756,11 @@ test('수업은 6주치를 MCP 폴더에 내놓고, 채팅이 남긴 수업 메�
   const id = `homeroom|${day(monday)}|1`;
   await store.setLessonRecord(id, { memo: '교과서 40쪽' });
   await goe.publishLessons(store);
+  const cached = goe.currentLessons(store);
+  await goe.publishLessons(store);
+  assert.equal(goe.currentLessons(store), cached);
+  assert.notEqual(goe.currentLessons(store, new Date(2031, 0, 6)), cached);
+  const beforeEdit = goe.currentLessons(store);
   const file = goe.lessonsFile();
   const view = JSON.parse(await fs.readFile(file, 'utf8'));
   assert.equal(view.mode, '담임');
@@ -769,7 +781,16 @@ test('수업은 6주치를 MCP 폴더에 내놓고, 채팅이 남긴 수업 메�
   assert.deepEqual(store.lessonRecord(id).files.map(item => item.name), ['학습지.hwpx']);
   assert.equal(JSON.parse(await fs.readFile(path.join(inbox, wrong + '.json'), 'utf8')).status, 'failed');
   assert.deepEqual(await goe.takeLessonNotes(store), []);
+  assert.equal(goe.receipts.size, 2);
+  assert.deepEqual(await goe.takeLessonNotes(store), []);
+  await fs.writeFile(path.join(inbox, wrong + '.json'), JSON.stringify({ id: wrong, lesson_id: id, note: '다음 주 복습', files: [], status: 'queued' }));
+  assert.equal((await goe.takeLessonNotes(store)).length, 1);
+  assert.match(store.lessonRecord(id).memo, /다음 주 복습/);
+  assert.notEqual(goe.currentLessons(store), beforeEdit);
+  await goe.publishLessons(store);
+  assert.match(await fs.readFile(file, 'utf8'), /학습지 만들어 둠/);
   await goe.publishLessons(store, false);
+  assert.equal(goe.lessonCache, null);
   await assert.rejects(fs.stat(file), { code: 'ENOENT' });
 });
 
