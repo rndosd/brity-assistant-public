@@ -1114,6 +1114,8 @@ dialog h2 { font-size: 16px; padding-bottom: 6px; border-bottom: 2px solid var(-
 .settings-tabs button[hidden] { display: none; }
 .google-points { margin: 6px 0 10px; padding-left: 18px; display: grid; gap: 4px; }
 .google-state { margin: 4px 0 8px; }
+.google-choice { display:grid; gap:5px; border-top:1px solid var(--rule); padding-block:8px; }
+.google-choice button { text-align:left; white-space:normal; overflow-wrap:anywhere; height:auto; }
 
 #create-dialog { width: min(680px, calc(100% - 24px)); max-height: calc(100vh / var(--zoom, 1) - 24px); overflow: auto; container-type: inline-size; }
 #create-dialog form { display: grid; gap: 14px; }

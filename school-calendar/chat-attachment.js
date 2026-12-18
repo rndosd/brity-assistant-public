@@ -54,20 +54,17 @@ function matchingName(label, disk) {
 }
 
 // Roots and normalized note come from the host, never from MCP tool arguments.
-async function copyChatAttachment({ inboxDir, outputDir, note, index } = {}) {
+async function readChatAttachment({ inboxDir, note, index } = {}) {
   try {
     if (typeof note?.id !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,127}$/i.test(note.id) ||
         !segment(note.id) || note.verified === false || !Array.isArray(note.attachments) ||
         !Number.isSafeInteger(index) || index < 0 || index >= note.attachments.length) fail('INVALID');
     const item = note.attachments[index];
     if (!item?.path || item.available === false) fail('UNAVAILABLE');
-    const inbox = local(inboxDir), out = local(outputDir), source = local(item.path);
+    const inbox = local(inboxDir), source = local(item.path);
     const parent = path.join(inbox, 'files', note.id), name = item.name;
-    const relative = path.relative(inbox, out);
-    if (!relative || (!path.isAbsolute(relative) && !relative.startsWith('..' + path.sep) && relative !== '..') ||
-        path.dirname(source) !== parent || !segment(name) || !matchingName(name, path.basename(source))) fail('UNSAFE');
+    if (path.dirname(source) !== parent || !segment(name) || !matchingName(name, path.basename(source))) fail('UNSAFE');
     await directory(parent);
-    await directory(out);
     const before = await fs.lstat(source);
     if (!before.isFile() || before.nlink !== 1 || before.size > limit ||
         path.relative(source, await fs.realpath(source))) fail('UNSAFE');
@@ -87,10 +84,18 @@ async function copyChatAttachment({ inboxDir, outputDir, note, index } = {}) {
     } finally { await file.close(); }
     const sha256 = createHash('sha256').update(data).digest('hex');
     if (item.sha256 != null && String(item.sha256).toLowerCase() !== sha256) fail('CHANGED');
-    const target = path.join(out, name);
-    await directory(out);
-    await fs.writeFile(target, data, { flag: 'wx', mode: 0o600 });
-    return { path: target, name, size: data.length, sha256 };
+    // Only this closure can write a verified attachment. Keep the bytes in memory
+    // when the caller needs plain text or has a matching extraction.
+    async function save(outputDir) {
+      const out = local(outputDir);
+      const relative = path.relative(inbox, out);
+      if (!relative || (!path.isAbsolute(relative) && !relative.startsWith('..' + path.sep) && relative !== '..')) fail('UNSAFE');
+      await directory(out);
+      const target = path.join(out, name);
+      await fs.writeFile(target, data, { flag: 'wx', mode: 0o600 });
+      return { path:target, name, size:data.length, sha256 };
+    }
+    return { name, size:data.length, sha256, save, text:()=>data.toString('utf8').replace(/^\uFEFF/,'') };
   } catch (error) {
     if (error.code?.startsWith('ATTACHMENT_')) throw error;
     if (error.code === 'EEXIST') fail('EXISTS');
@@ -100,4 +105,17 @@ async function copyChatAttachment({ inboxDir, outputDir, note, index } = {}) {
   }
 }
 
-module.exports = { copyChatAttachment };
+async function copyChatAttachment(options = {}) {
+  try {
+    const file = await readChatAttachment(options);
+    return await file.save(options.outputDir);
+  } catch (error) {
+    if (error.code?.startsWith('ATTACHMENT_')) throw error;
+    if (error.code === 'EEXIST') fail('EXISTS');
+    if (error.code === 'ENOENT') fail('UNAVAILABLE');
+    if (['EINVAL', 'ELOOP', 'ENOTDIR'].includes(error.code)) fail('UNSAFE');
+    fail('IO');
+  }
+}
+
+module.exports = { copyChatAttachment, readChatAttachment };

@@ -489,22 +489,35 @@ async function confirmReference(task, source) {
 
 
 // 같은 업무 묶기: 같은 회의 쪽지가 두 번 와도 달력·목록에는 한 줄만 보이게 한다(저장된 업무는 그대로).
-// 같은 날(기간이면 같은 시작·끝), 같은 기호이고 이름이 같거나 한쪽이 다른 쪽을 품으면 같은 업무로 본다.
-function workKey(text) {
-  return displayTitle(String(text || ''))
-    .replace(/\[[^\]]*\]|\([^)]*\)/g, '')
-    .replace(/재?(?:안내|알림|공지|개최|일정|변경|협조|요청|드립니다|합니다|입니다)/g, '')
-    .replace(/[^0-9a-z가-힣]/gi, '').toLowerCase();
-}
-function sameWork(a, b) {
-  const x = workKey(a), y = workKey(b);
-  if (!x || !y) return false;
-  return x === y || (Math.min(x.length, y.length) >= 4 && (x.includes(y) || y.includes(x)));
-}
+// 같은 이름에 포함된 다른 반·시각·대상은 별도 업무로 둔다.
 function sameEntry(a, b) {
-  return a.task.id !== b.task.id && a.entry.date === b.entry.date && (a.entry.end || '') === (b.entry.end || '') &&
-    markType(a.task, a.entry) === markType(b.task, b.entry) && isCandidate(a.task) === isCandidate(b.task) && sameWork(a.entry.label, b.entry.label);
+  return a.task.id !== b.task.id && markType(a.task, a.entry) === markType(b.task, b.entry) &&
+    isCandidate(a.task) === isCandidate(b.task) && a.task.type === b.task.type &&
+    taskModel.sameNotice(a.entry, b.entry, a.task, b.task);
 }
+// 표시된 묶음의 날짜만 처리한다. 저장 중 누군가 편집한 항목은 버전 검사로 보호한다.
+async function finishNoticeGroup(items) {
+  if (state.dirty || state.saving || items.some(({task})=>completingTasks.has(task.id))) {
+    notice('변경을 저장한 뒤 다시 시도해 주세요.');
+    return;
+  }
+  const steps = [];
+  for (const {task} of items) completingTasks.add(task.id);
+  try {
+    for (const {task,index} of items) {
+      try {
+        const saved = await api.setDone(task.id, true, index, task.revision);
+        steps.push({id: task.id, index, revision:saved.revision});
+      } catch { /* 성공한 항목만 되돌릴 수 있도록 남긴다. */ }
+    }
+  } finally {
+    for (const {task} of items) completingTasks.delete(task.id);
+  }
+  if (!steps.length) return notice('묶인 업무를 완료하지 못했습니다. 목록을 다시 확인해 주세요.');
+  const left = items.length - steps.length;
+  offerBulkUndo(steps, '같은 업무 쪽지 ' + steps.length + '건을 완료했어요.' + (left ? ' ' + left + '건은 남아 있습니다.' : ''));
+}
+
 // items: [{ task, entry, index }]. 묶음마다 가장 늦게 받은 쪽지를 대표로 두고 나머지는 dupes에 넣는다.
 function mergeSame(items, today) {
   const groups = [];
@@ -515,7 +528,9 @@ function mergeSame(items, today) {
     if (group) group.push(item); else groups.push([item]);
   }
   return groups.map(list => {
-    const [first, ...rest] = list.slice().sort((a, b) => (b.task.datetime || '').localeCompare(a.task.datetime || ''));
+    const [first, ...rest] = list.slice().sort((a,b)=>
+      Number(taskModel.reviewedLeader(b.task)===b.task.id)-Number(taskModel.reviewedLeader(a.task)===a.task.id) ||
+      (b.task.datetime || '').localeCompare(a.task.datetime || ''));
     return { ...first, dupes: rest };
   });
 }
@@ -1044,7 +1059,7 @@ async function undoBulk(action) {
   for (const step of [...action.bulk].reverse()) {
     try {
       if (step.reference) await api.markReferenceSeen(step.id, false);
-      else await api.setDone(step.id, false, step.index);
+      else await api.setDone(step.id, false, step.index, step.revision);
     } catch { failed++; }
   }
   redraw();
@@ -1094,24 +1109,42 @@ function updateTake(control, yes, title) {
   control.title = title + (yes ? ' 담은 쪽지에서 빼기' : ' 담기');
   control.setAttribute('aria-label', control.title);
 }
+function noteTakeButton(message) {
+  const take = button('button small note-take');
+  take.dataset.noteId = message.id;
+  updateTake(take, noteChoices.has(message.id), message.title);
+  take.addEventListener('click', () => toggleProjectNote(message));
+  return take;
+}
+
+// 월간에서는 기존 검색 결과와 탭을 그대로 사용한다. 남은 일에는 왼쪽 목록이 없다.
+function bindListNote(row, pick, id, open) {
+  const message = pickProject?.messages?.get(id);
+  row.append(pick);
+  if (message) row.append(noteTakeButton(message));
+  pick.addEventListener('click', message ? () => readProjectNote(message) : open);
+}
+function syncNoteList() {
+  $('note-picker').hidden = $('agenda').hidden;
+  if (!$('note-picker').hidden) {
+    renderNoteOptions();
+    $('note-options').scrollTop = noteDraft.scroll;
+  } else {
+    renderLists();
+  }
+}
 function renderNoteOptions() {
   const query = $('note-filter').value.trim().toLowerCase();
   const rows = [];
-  const session = pickProject;
-  session.buttons = new Map();
   for (const message of state.snapshot.messages) {
-    const { kind, id, title, source, at } = message;
+    const { kind, title, source, at } = message;
     if (kind !== 'note' || !(title + ' ' + source).toLowerCase().includes(query)) continue;
     const row = element('div', 'note-option');
     const read = button('note-read-title');
     read.append(element('span', null, title || '제목 없음'), element('small', null, [source, at?.slice(0, 10)].filter(Boolean).join(' · ')));
     read.title = title;
     read.addEventListener('click', () => readProjectNote(message));
-    const take = button('button small note-take');
-    updateTake(take, noteChoices.has(id), title);
-    take.addEventListener('click', () => toggleProjectNote(message));
-    session.buttons.set(id, take);
-    row.append(read, take);
+    row.append(read, noteTakeButton(message));
     rows.push(row);
   }
   $('note-options').replaceChildren(...(rows.length ? rows : [element('p', 'small-note', '검색 결과가 없습니다.')]));
@@ -1151,8 +1184,9 @@ function toggleProjectNote(message) {
     void loadProjectNote(session, choice);
   }
   session.read = null;
-  const take = session.buttons.get(id);
-  if (take) updateTake(take, noteChoices.has(id), title);
+  for (const take of document.querySelectorAll('.note-take')) {
+    if (take.dataset.noteId === String(id)) updateTake(take, noteChoices.has(id), title);
+  }
   setMessage('pick-project-status', '');
   renderProjectNotes();
 }
@@ -1283,13 +1317,15 @@ function closePickProject(sent = false) {
   if (session.direct) {
     noteDraft.agent = $('pick-project-agent').value;
     noteDraft.intent = $('pick-project-intent').value;
-    noteDraft.scroll = $('note-options').scrollTop;
+    if (!$('note-picker').hidden) noteDraft.scroll = $('note-options').scrollTop;
     $('note-picker').hidden = true;
     $('calendar-workspace').classList.remove('collecting-notes');
+    $('detail-divider').setAttribute('aria-controls', 'detail-panel');
     if (sent) clearNoteDraft();
   }
   pickProject = null;
   $('pick-project-dialog').close();
+  if (session.direct) renderLists();
   $('pick-project-dialog').classList.remove('note-side');
   $('note-options').replaceChildren();
   $('note-body').replaceChildren();
@@ -1318,14 +1354,13 @@ function openPickProject(input) {
     const workspace = $('calendar-workspace');
     workspace.append($('note-picker'), dialog);
     workspace.classList.add('collecting-notes');
+    $('detail-divider').setAttribute('aria-controls', dialog.id);
     dialog.classList.add('note-side');
-    $('note-picker').hidden = false;
-    renderNoteOptions();
+    syncNoteList();
     for (const choice of noteChoices.values()) void loadProjectNote(session, choice);
     renderProjectNotes();
     dialog.show();
-    $('note-options').scrollTop = noteDraft.scroll;
-    $('note-filter').focus({ preventScroll: true });
+    if (!$('note-picker').hidden) $('note-filter').focus({ preventScroll: true });
   } else {
     renderPickProject();
     dialog.showModal();
@@ -1340,7 +1375,7 @@ $('note-clear').addEventListener('click', () => {
   clearNoteDraft();
   $('pick-project-intent').value = '';
   setMessage('pick-project-status', '');
-  renderNoteOptions();
+  syncNoteList();
   renderProjectNotes();
 });
 $('note-back').addEventListener('click', () => {
@@ -1359,8 +1394,9 @@ document.addEventListener('keydown', e => {
   }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
     e.preventDefault();
-    $('note-filter').select();
-    $('note-filter').focus();
+    const field = $($('note-picker').hidden ? 'list-search' : 'note-filter');
+    field.focus();
+    field.select();
   }
 });
 $('main-tab-lesson').addEventListener('click', () => { if (pickProject?.direct) closePickProject(); });
@@ -1417,6 +1453,7 @@ function setCalendarMode(agenda) {
   }
   $('calendar-workspace').classList.toggle('agenda-mode',agenda);
   $('agenda').hidden = !agenda;
+  if (pickProject?.direct) syncNoteList();
   $('mode-month').setAttribute('aria-pressed',String(!agenda));
   $('mode-agenda').setAttribute('aria-pressed',String(agenda));
   document.querySelector('.calendar').setAttribute('aria-labelledby',agenda ? 'mode-agenda' : 'month-title');
@@ -1822,14 +1859,16 @@ function listRow(task, list, today, { entry = null, index = null, unread = false
   if (canCheck) {
     const check = button('check');
     check.setAttribute('aria-label', `${doneNow ? '끝냄 취소' : '끝냄'}: ${entry?.label || task.title}`);
+    if (dupes.length && !doneNow) {
+      check.title = '같은 업무 ' + (dupes.length + 1) + '건 함께 완료';
+      check.setAttribute('aria-label', check.title + ' · ' + entry.label);
+    }
     check.dataset.focusKey = `${list}-check-${rowKey}`;
     check.append(mark(type, doneNow));
     check.addEventListener('click', () => {
-      if (entry) {
-        void toggleDone(task, index, !doneNow);
-        // 묶인 같은 업무도 함께 끝낸다(따로 남아 다시 뜨지 않게).
-        for (const dupe of dupes) if (checkable(dupe.entry) && dupe.entry.done !== !doneNow) void toggleDone(dupe.task, dupe.index, !doneNow);
-      } else void toggleDone(task, 'all', !doneNow);
+      if (entry && dupes.length && !doneNow) {
+        void finishNoticeGroup([{task,entry,index}, ...dupes]);
+      } else void toggleDone(task, entry ? index : 'all', !doneNow);
     });
     row.append(check);
   } else {
@@ -1860,8 +1899,7 @@ function listRow(task, list, today, { entry = null, index = null, unread = false
   const when = entry ? entryWhen(task, entry, today) : whenText(task, today);
   const passed = entry && entryPastSchedule(task, entry, today);
   pick.append(element('span', 'row-when', passed ? when + ' · ' + DATE_PASSED : when));
-  pick.addEventListener('click', () => { if (selectTask(task.id, pick.dataset.focusKey) !== false) showTaskMonth(task, entry); });
-  row.append(pick);
+  bindListNote(row, pick, task.id, () => { if (selectTask(task.id, pick.dataset.focusKey) !== false) showTaskMonth(task, entry); });
   return row;
 }
 
@@ -1947,11 +1985,10 @@ function hiddenMessageRow(message) {
   if (unread) markUnreadRow(row, pick);
   const day = receivedDay(at || '') || (Number.isFinite(Date.parse(at)) ? key(new Date(Date.parse(at))) : '');
   pick.append(element('span', 'row-when', day ? monthDay(day) : ''));
-  pick.addEventListener('click', () => {
+  bindListNote(row, pick, kind === 'note' ? id : null, () => {
     if (kind === 'note') selectTask(id, pick.dataset.focusKey);
     else void selectChat(id, pick.dataset.focusKey);
   });
-  row.append(pick);
   return row;
 }
 
@@ -2211,6 +2248,7 @@ function renderLists() {
   // 대화방 후보(버린 것 포함)는 해야 할 것·알아 둘 것·끝낸 것에 넣지 않는다.
   const tasks = state.snapshot.tasks.filter(task => !task.candidate);
   const messages = state.snapshot.messages;
+  if (pickProject?.direct) pickProject.messages = new Map(messages.filter(m => m.kind === 'note').map(m => [m.id, m]));
   $('note-project').hidden = state.snapshot.showExternalAiWork === false || !messages.some(m => m.kind === 'note');
   if ($('note-project').hidden && pickProject?.direct) closePickProject();
   const unread = new Set(messages.filter(message => message.unread).map(({ kind, id }) => `${kind}:${id}`));
@@ -3826,6 +3864,7 @@ function sync(snapshot, periodic = false) {
   state.demo = snapshot.demo ?? state.demo;
   if (periodic) {
     // Background inbox updates leave settings controls and unsaved task edits in place.
+    if (JSON.stringify(snapshot.google) !== JSON.stringify(previous.google)) renderGoogle();
     if (snapshot.chatRefreshFailed !== previous.chatRefreshFailed) renderChatCollection();
     if (snapshot.rangePending !== previous.rangePending) renderRange();
     if (state.selectedChat && state.chatLoaded && !state.forwardedDraft) renderChatOriginal(state.chatLoaded);
@@ -4898,7 +4937,7 @@ $('range-classify').addEventListener('click', () => void rangeAction(async () =>
   setMessage('range-status', `${queued}건을 분류하고 있습니다.`);
 }));
 
-// 구글 캘린더에 보이기(한 방향). 연결·보내기는 main의 google-calendar.js가 하고 여기서는 상태만 그린다.
+// 학교 캘린더 동기화는 main의 google-calendar.js가 하고 여기서는 상태만 그린다.
 function renderGoogle() {
   const google = state.snapshot.google || {};
   const available = !!google.available && !state.demo;
@@ -4908,13 +4947,36 @@ function renderGoogle() {
   let text;
   if (google.connected) {
     const when = google.lastSync ? new Date(google.lastSync).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : null;
-    text = (google.email ? google.email + '에 ' : '') + '연결됨 · 일정 ' + (google.counts?.events ?? 0) + '개' + (google.busy ? ' · 보내는 중…' : when ? ' · 마지막으로 보냄 ' + when : '');
+    text = (google.email ? google.email + '에 ' : '') + '연결됨 · 일정 ' + (google.counts?.events ?? 0) + '개' + (google.busy ? ' · 동기화 중…' : when ? ' · 마지막 동기화 ' + when : '');
   } else text = google.busy ? '브라우저에서 구글 계정을 고르고 허용해 주세요.' : '아직 연결하지 않았습니다.';
+  const conflicts = google.conflicts || [];
+  const box = $('google-conflicts');
+  box.hidden = !conflicts.length;
+  box.replaceChildren();
+  if (conflicts.length) {
+    box.append(element('p', null, '양쪽에서 바뀐 일정 ' + conflicts.length + '개는 그대로 두었습니다. 적용할 쪽을 선택하세요.'));
+    for (const choice of conflicts) {
+      const group = element('div','google-choice');
+      for (const [side,name] of [['pc','앱'],['google','구글']]) {
+        const use = button('button small', name + ' · ' + choice[side]);
+        use.disabled = busy;
+        use.addEventListener('click', () => void googleAction(async () => {
+          setMessage('google-status','');
+          sync(await api.syncGoogle({ version:choice.version, side }));
+        }));
+        group.append(use);
+      }
+      box.append(group);
+    }
+  }
+  if (google.connected && google.hidePending) text += ' · 이전한 원본 ' + google.hidePending + '개는 구글 캘린더에서 목록에서 숨기기를 선택하세요.';
+  if (google.connected && google.skipped) text += ' · 반복·초대 등 앱에 옮기기 어려운 일정 ' + google.skipped + '개 제외';
   $('google-state').textContent = google.error ? text + ' · ' + google.error : text;
   $('google-state').classList.toggle('error', !!google.error);
-  $('google-connect').hidden = !!google.connected;
+  $('google-connect').hidden = !!google.connected && !google.needConsent;
+  $('google-connect').textContent = google.needConsent ? '구글 다시 연결' : '구글 계정 연결';
   $('google-connect').disabled = busy;
-  $('google-sync').hidden = !google.connected;
+  $('google-sync').hidden = !google.connected || !!google.needConsent;
   $('google-sync').disabled = busy;
   $('google-disconnect').hidden = !google.connected;
   $('google-disconnect').disabled = busy;
@@ -4929,17 +4991,16 @@ async function googleAction(run) {
 $('google-connect').addEventListener('click', () => void googleAction(async () => {
   setMessage('google-status', '브라우저에서 구글 계정을 고르고 허용해 주세요.');
   sync(await api.connectGoogle());
-  setMessage('google-status', '연결했습니다. 할 일과 확인할 것을 구글 캘린더로 보내고 있습니다.');
+  setMessage('google-status', '연결했습니다. 구글 캘린더와 일정을 맞추고 있습니다.');
 }));
 $('google-sync').addEventListener('click', () => void googleAction(async () => {
-  setMessage('google-status', '보내는 중…');
+  setMessage('google-status', '동기화 중…');
   sync(await api.syncGoogle());
-  setMessage('google-status', '구글 캘린더에 맞춰 두었습니다.');
+  setMessage('google-status', state.snapshot.google?.conflicts?.length ? '양쪽에서 바뀐 일정을 제외하고 맞췄습니다.' : '동기화를 마쳤습니다.');
 }));
 $('google-disconnect').addEventListener('click', () => void googleAction(async () => {
-  const remove = window.confirm('구글 캘린더의 “학교 할 일”·“학교 알림” 캘린더도 지울까요?\n\n확인: 캘린더까지 지우고 연결 끊기\n취소: 캘린더는 남겨 두고 연결만 끊기');
-  sync(await api.disconnectGoogle(remove));
-  setMessage('google-status', remove ? '연결을 끊고 구글의 학교 캘린더를 지웠습니다.' : '연결을 끊었습니다. 구글에 넣은 일정은 남아 있습니다.');
+  sync(await api.disconnectGoogle(false));
+  setMessage('google-status', '이 PC의 연결을 끊었습니다. 구글의 업무 달력과 일정은 그대로 남습니다.');
 }));
 
 let backupSizes = null;
@@ -5408,7 +5469,7 @@ async function saveDetail(type = state.editType) {
   if (type !== '없음' && !$('edit-form').reportValidity()) return;
   state.saving = true;
   enableForm();
-  const dates = type === '없음' ? undefined : editingDates().map(({ date, end, label, kind, done, time, received }) => ({ date, label, kind, ...(time && { time }), ...(kind === '까지' && { done: done === true }), ...(kind === '그날' && done === true && { done: true }), ...(kind === '그날' && received === true && { received: true }), ...(kind === '기간' && { end }) }));
+  const dates = type === '없음' ? undefined : editingDates().map(({ date, end, label, kind, done, time, received, syncId }) => ({ date, label, kind, ...(syncId && { syncId }), ...(time && { time }), ...(kind === '까지' && { done: done === true }), ...(kind === '그날' && done === true && { done: true }), ...(kind === '그날' && received === true && { received: true }), ...(kind === '기간' && { end }) }));
   for (const entry of dates || []) entry.label = editedCalendarName(entry.label);
   const input = { title: $('edit-title').value, type, dates, memo: $('edit-memo').value, revision: state.revision };
   // 반복 회차의 제목·날짜를 바꾸면 뒤 회차도 같이 바꿀지 묻는다(뒤에 함께 바뀔 회차가 있을 때만).
@@ -5991,10 +6052,9 @@ function searchRow(hit, today, pattern) {
   else if (hit.field === 'attachment') appendMarked(match, `첨부 ${hit.attachment}`, pattern);
   else if (hit.field === 'noteTitle') appendMarked(match, `쪽지 제목 ${hit.noteTitle}`, pattern);
   pick.append(head, meta, match);
-  pick.addEventListener('click', () => {
+  bindListNote(row, pick, hit.id, () => {
     if (selectTask(hit.id, pick.dataset.focusKey) !== false && task) showTaskMonth(task);
   });
-  row.append(pick);
   return row;
 }
 
@@ -6003,6 +6063,7 @@ function renderSearch() {
   $('calendar-list-pane').classList.toggle('searching', on);
   $('view-search').hidden = !on;
   if (!on) {
+    $('search-list').replaceChildren();
     updateDetailNext();
     return;
   }
@@ -6759,7 +6820,6 @@ function rememberPaneWidths() {
 
 function bindPaneDivider(side) {
   const handle = $(`${side}-divider`);
-  const pane = $(side === 'list' ? 'calendar-list-pane' : 'detail-panel');
   const direction = side === 'list' ? 1 : -1;
   const get = name => Number(handle.getAttribute(`aria-value${name}`));
   const resize = value => {
@@ -6769,7 +6829,7 @@ function bindPaneDivider(side) {
   let drag;
   handle.addEventListener('pointerdown', event => {
     if (event.button !== 0 || drag) return;
-    const scale = pane.getBoundingClientRect().width / pane.offsetWidth;
+    const scale = handle.getBoundingClientRect().width / handle.offsetWidth;
     if (!Number.isFinite(scale) || !scale) return;
     drag = { id: event.pointerId, x: event.clientX, width: get('now'), scale };
     handle.setPointerCapture(event.pointerId);

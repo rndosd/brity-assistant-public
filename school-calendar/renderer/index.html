@@ -542,12 +542,12 @@
           <p class="small-note">새 쪽지의 본문을 AI에 보내 정리합니다. 첨부 파일은 PC에 남습니다.</p>
         </div>
         <div class="rules-update" id="rules-update" role="alert" hidden>
-          <p><b>새 정리 기준이 나왔습니다.</b> 지금 쓰는 정리 기준 파일이 처음 설치한 것과 달라(고친 흔적) 그대로 두었습니다.</p>
+          <p><b>새 정리 기준이 나왔습니다.</b> 직접 고친 기준을 계속 쓰거나 새 기준으로 바꿀 수 있습니다.</p>
           <div class="ai-actions">
             <button type="button" class="button" id="rules-replace">새 기준으로 바꾸기</button>
             <button type="button" class="button text-button small" id="rules-keep">지금 것 계속 쓰기</button>
           </div>
-          <p class="small-note">바꾸면 지금 파일은 data 폴더에 '정리-기준.내가-고친-날짜.md'로 남습니다.</p>
+          <p class="small-note">바꾸기 전 기준은 data 폴더에 따로 저장합니다.</p>
         </div>
       </section>
 
@@ -565,7 +565,7 @@
       </section>
       <section class="settings-section" data-settings-tab="agents" aria-labelledby="agent-mcp-heading" id="mcp-settings-actions">
         <h3 id="agent-mcp-heading">캘린더를 AI 채팅에 연결</h3>
-        <p class="small-note">단추를 누르면 이 PC의 Codex·Claude Code에 캘린더를 등록합니다. 다른 AI 앱은 연결 요청을 복사해 그 채팅에 붙여넣으세요.</p>
+        <p class="small-note">Codex와 Claude Code는 아래에서 연결하세요. 다른 AI 앱은 연결 요청을 복사해 채팅에 붙여넣으세요.</p>
         <div class="ai-actions">
           <button type="button" class="button primary" id="mcp-connect-apps">Codex·Claude에 연결</button>
           <button type="button" class="button" id="mcp-copy-connect">연결 요청 복사</button>
@@ -578,7 +578,7 @@
       </section>
       <section class="settings-section" data-settings-tab="agents" aria-labelledby="chat-access-heading" id="chat-access" hidden>
         <h3 id="chat-access-heading">채팅에서 쪽지 찾기와 업무 편집</h3>
-        <p class="small-note">위 연결은 그대로 유지됩니다. 아래 권한은 선택한 AI 앱의 모든 프로젝트에 적용됩니다.</p>
+        <p class="small-note">아래 권한은 선택한 AI 앱의 모든 프로젝트에 적용됩니다.</p>
         <div class="ai-actions">
           <select id="chat-access-client" aria-label="연결할 AI 앱">
             <option value="codex">Codex</option>
@@ -601,7 +601,7 @@
 
       <fieldset class="settings-section" id="profile-settings" data-settings-tab="role">
         <legend>내 역할</legend>
-        <p class="small-note section-note">쪽지가 나에게 해당하는지 가리고, 수업 탭을 어떻게 보여 줄지 정할 때 씁니다.</p>
+        <p class="small-note section-note">내게 해당하는 쪽지를 찾고 수업 화면을 맞추는 데 씁니다.</p>
         <div class="form-grid">
           <label class="field span-2">근무처
             <select id="profile-workplace">
@@ -821,19 +821,22 @@
 
       
       <fieldset class="settings-section" id="google-settings" data-settings-tab="google" hidden>
-        <legend>구글 캘린더에 보이기</legend>
-        <p class="small-note section-note">연결하면 휴대폰 구글 캘린더에서도 학교 업무와 알림을 볼 수 있습니다.</p>
+        <legend>구글 캘린더 동기화</legend>
+        <p class="small-note section-note">할 일과 확인할 것을 ‘업무’ 달력에 모읍니다. 다른 PC에서도 이 달력을 찾으려면 달력 목록 읽기를 허용하세요.</p>
         <ul class="small-note google-points">
-          <li>일정을 고칠 때는 이 앱에서 수정하세요. 구글에서 바꾼 내용은 이 앱에 반영되지 않습니다.</li>
-          <li>앱에서 숨기면 구글에서도 사라지고, 끝낸 일은 ✓와 회색으로 남습니다.</li>
-          <li>업무 제목·날짜·시간을 구글로 보냅니다. 제목에 이름이 있으면 이름도 그대로 전송됩니다. 쪽지 원문·첨부·메모는 보내지 않습니다.</li>
+          <li>기존 ‘학교 할 일’과 ‘학교 알림’은 일정을 옮겨 확인한 뒤 원본 달력을 숨깁니다. 다른 PC도 새 버전으로 연결하세요.</li>
+          <li>구글 ‘업무’에 직접 넣은 일정은 할 일로 들어옵니다. 확인할 것·마감·반복·완료는 앱에서 설정하세요.</li>
+          <li>구글에서 제목을 고치면 해당 날짜의 이름이 바뀝니다. 일정을 지우면 그 날짜만 빠지고 업무와 자료는 남습니다.</li>
+          <li>앱에서 업무를 숨기거나 지우면 연결된 구글 일정도 지워집니다.</li>
+          <li>업무 제목과 날짜·시간·종류·중요도·완료 상태를 보냅니다. 개인 달력 일정과 쪽지 원문·첨부·메모는 동기화하지 않습니다.</li>
         </ul>
         <p class="small-note google-state" id="google-state"></p>
         <div class="ai-actions">
           <button type="button" class="button primary" id="google-connect">구글 계정 연결</button>
-          <button type="button" class="button" id="google-sync" hidden>지금 보내기</button>
-          <button type="button" class="button text-button small" id="google-disconnect" hidden>연결 끊기</button>
+          <button type="button" class="button" id="google-sync" hidden>지금 동기화</button>
+          <button type="button" class="button text-button small" id="google-disconnect" hidden>이 PC 연결 끊기</button>
         </div>
+        <div id="google-conflicts" class="small-note" hidden></div>
         <p class="small-note" id="google-status" role="status" hidden></p>
       </fieldset>
 
@@ -846,7 +849,7 @@
         <p class="small-note" id="backup-size-total" aria-live="polite"></p>
         <p class="small-note">체크한 파일은 새 PC에서 바로 열 수 있습니다. 쪽지 첨부를 수정했다면 원본과 작성본을 함께 담습니다.</p>
         <details class="small-note"><summary>새 PC로 옮기는 방법</summary>
-          <p>기존 PC에서 ‘백업 만들기’를 누르세요. 새 PC에서는 ‘백업에서 되돌리기’를 누르고 확인한 뒤 ZIP을 그대로 선택하세요. 새 PC에 있던 자료는 먼저 별도로 백업됩니다.</p>
+          <p>쓰던 PC에서 ‘백업 만들기’를 누르세요. 새 PC에서 ‘백업에서 되돌리기’를 누르고 압축을 풀지 않은 ZIP을 고르세요. 새 PC의 자료는 먼저 따로 저장합니다.</p>
           <p>복원 후 쪽지의 첨부를 누르면 작성본이 열립니다. 캘린더에 연결하지 않은 파일은 따로 옮기고, AI를 쓸 때는 개인 API 키를 다시 입력하세요.</p>
           <p>수정본까지 옮기려면 두 PC 모두 이 기능을 지원하는 버전을 사용하세요. 예전 버전으로 만든 ZIP에는 다운로드 폴더에서 수정한 내용이 빠질 수 있으니, 기존 PC에서 업데이트한 뒤 백업을 새로 만드세요.</p>
         </details>

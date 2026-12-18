@@ -374,3 +374,94 @@ test('쪽지 수신처로도 표시되는 도서실은 본문에서 위치로 �
   assert.equal(input.latestBody, noteWithRoom.body);
   assert.deepEqual(input.recipientRoles, ['나']);
 });
+
+test('분류 직전 명단과 보호자·계좌를 가리고 실제 업무 조건과 PC 복원을 보존한다',async()=>{
+  const {classificationNote}=require('../note-text');
+  const {buildClassifierInput}=require('../refine');
+  const original=note({title:'4-2 박하늘 현장체험',body:[
+    '4학년 2반 7번 이보라 / 4-2 박하늘',
+    '학생명: 최소라 보호자: 조세진',
+    '담당: 강지수, 생년월일 2016.03.04, 주소: 서울시 가상로 25 가상아파트 201동 302호',
+    '이름,연락처,학번,제출 기한','정유진,01012345678,12345,2030-12-20',
+    '주민번호 1212013123456 은행 국민 123-4567-8901',
+    '기제출자 제외, 3교시 이후 15:30까지 학교생활기록부 입력. 이보라에게 전달'
+  ].join('\n'),attachmentNames:['상담원본.xlsx']});
+  const input=await buildClassifierInput(classificationNote(original),require('path').join(__dirname,'../rules-seed.md'),{duties:['강지수 ０１０-１２３４-５６７８']});
+  const sent=JSON.parse(input.slice(input.lastIndexOf('\n\n')+2));
+  assert.doesNotMatch(input,/이보라|박하늘|최소라|조세진|강지수|정유진|01012345678|12345,|2016\.03\.04|가상로|302호|1212013123456|123-4567|상담원본|010-1234-5678/);
+  assert.match(sent.latestBody,/4학년 2반 \[학생 번호\]/);
+  assert.match(sent.latestBody,/2030-12-20/);
+  assert.match(sent.latestBody,/기제출자 제외, 3교시 이후 15:30까지 학교생활기록부 입력/);
+  const after=restoreNoteAnswer({title:sent.title,summary:sent.latestBody},classificationNote(original));
+  assert.equal(after.title,original.title);
+  assert.match(after.summary,/이보라에게 전달/);
+  assert.match(original.body,/조세진/);
+  assert.deepEqual(sent,buildNoteInput(classificationNote(original),{duties:['강지수 ０１０-１２３４-５６７８']}));
+});
+
+test('분류용 마스킹은 교시·학교 부서·과목·마감·장소를 바꾸지 않는다',()=>{
+  const {classificationNote}=require('../note-text');
+  const body='4-2 수학 수업, 4학년 2반 영어, 담당: 행정실\n3번 장소에서 3교시 이후 2030-05-07 16:00까지 제출\n미제출자만 신청, 이미 제출한 반은 제외';
+  assert.equal(buildNoteInput(classificationNote(note({body}))).latestBody,body);
+});
+
+test('분류에서 조사와 반 표기, 보호자 호칭 주변의 이름을 가리고 행사명은 유지한다',()=>{
+  const {classificationNote}=require('../note-text');
+  const source=classificationNote(note({body:'4학년 2반 김가람이 3교시에 조퇴합니다.\n김가람(4-2) 서류, 학부모 박소라, 보호자 성함: 오보라\n4-2 장학금 신청, 2교시 학부모 설명회'}));
+  const sent=buildNoteInput(source);
+  assert.doesNotMatch(sent.latestBody,/김가람|박소라|오보라/);
+  assert.match(sent.latestBody,/4-2 장학금 신청, 2교시 학부모 설명회/);
+  assert.match(restoreNoteAnswer({summary:sent.latestBody},source).summary,/김가람이 3교시에/);
+});
+
+test('분류에서 표 안 쉼표·빈 칸·외국어 이름을 보호하고 기한과 업무 순번은 유지한다',()=>{
+  const {classificationNote}=require('../note-text');
+  const source=classificationNote(note({body:[
+    '학년\t반\t번호\t학생 성명\t학부모 연락처\t생년월일\t기한',
+    '4\t2\t12\t김가람\t0311234567\t160201\t12월 3일, 3교시',
+    '4\t2\t13\tJohn Doe\t\t160204\t12월 4일',
+    '학생 이름,전화번호,기한','박보라,0312345678,"12월 3일, 3교시"',
+    '번호,업무명,기한','1,계획서,12월 20일'
+  ].join('\n')}));
+  const sent=buildNoteInput(source);
+  assert.doesNotMatch(sent.latestBody,/김가람|박보라|John|031|16020|\t1[23]\t/);
+  assert.match(sent.latestBody,/4\t2\t\[개인정보\]\t\[학생 \d+\]/);
+  assert.match(sent.latestBody,/"12월 3일, 3교시"/);
+  assert.match(sent.latestBody,/1,계획서,12월 20일/);
+  assert.match(restoreNoteAnswer({summary:sent.latestBody},source).summary,/박보라/);
+});
+
+test('분류에서 학생 번호와 조사, 지역번호 연락처를 가리고 문제 번호는 남긴다',()=>{
+  const {classificationNote}=require('../note-text');
+  const body='4학년 2반 7번 김가람에게 전달, 4-2-8 박보라 확인\n학부모 연락처: 0311234567, 문의 010)1234-5678\n4-2 3번 문제 제출, 4-2 4번 파일 확인';
+  const text=buildNoteInput(classificationNote(note({body}))).latestBody;
+  assert.doesNotMatch(text,/김가람|박보라|7번|4-2-8|031123|1234-5678/);
+  assert.match(text,/4학년 2반 \[학생 번호\] \[학생 \d+\]에게 전달/);
+  assert.match(text,/4-2 3번 문제 제출, 4-2 4번 파일 확인/);
+});
+
+test('호칭이 생략된 이름은 같은 보관함의 검증된 이름으로만 가리고 개인 업무 입력은 그대로 둔다',()=>{
+  const {classificationNote}=require('../note-text');
+  const inbox=new Map([
+    ['first',note({body:'김가람 학생, 이로반 학생, 사랑반 학생 안내',sender:'최다온'})],
+    ['other',note({body:'박가을 학생',verified:false})]
+  ]);
+  const raw=note({body:'김가람, 이로반 / 최다온 전달. 박가을, 사랑반 3교시까지'});
+  const contextual=withMaskingContext(raw,inbox);
+  const source=classificationNote(contextual);
+  const result=buildNoteInput(source);
+  assert.doesNotMatch(result.latestBody,/김가람|이로반|최다온/);
+  assert.match(result.latestBody,/박가을, 사랑반 3교시까지/);
+  assert.equal(restoreNoteAnswer({summary:result.latestBody},source).summary,raw.body);
+  assert.equal(buildNoteInput(contextual).latestBody,raw.body);
+  assert.equal(buildNoteInput(classificationNote(withMaskingContext(raw,new Map()))).latestBody,raw.body);
+});
+
+test('기본 분류는 기존 가림 규칙을 유지하고 추가 규칙은 적용하지 않는다', () => {
+  const {classificationSource}=require('../note-text');
+  const raw=note({body:'문의 moa@example.test, 12월 20일 제출'});
+  assert.equal(classificationSource(raw),raw);
+  const input=buildNoteInput(classificationSource(raw));
+  assert.doesNotMatch(JSON.stringify(input),/moa@example\.test/);
+  assert.match(input.latestBody,/12월 20일/);
+});

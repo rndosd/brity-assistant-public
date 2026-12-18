@@ -122,3 +122,76 @@ test('stdio 세션은 검색 전용이고 광범위한 빈 요청과 잘못된 �
   for(const line of lines.slice(2,-1))assert.equal(line.result.isError,true);
   assert.deepEqual(JSON.parse(lines.at(-1).result.content[0].text).results,[]);
 });
+
+test('업무 검색은 원문 검증 후 페이지를 세고 해당 원문 외에는 열지 않는다',async t=>{
+  const {opts,call}=await fixture(t);
+  const notes=path.join(opts.inboxDir,'notes');
+  await fs.writeFile(path.join(notes,'unverified.json'),JSON.stringify({id:'unverified',title:'검증 전',body:'비공개',verified:false}));
+  const task=(noteId,title)=>({id:randomUUID(),noteId,type:'할 일',title});
+  const rows=[task('missing','제출 누락'),task('unverified','제출 검증 전'),task('../a','제출 경로'),
+    task('b','제출 하나'),task('a','별개'),task('b','제출 둘'),task(null,'제출 셋')];
+  await fs.writeFile(path.join(opts.dataDir,'tasks.json'),JSON.stringify(rows));
+  const open=fs.open, reads=[];
+  t.mock.method(fs,'open',async(...args)=>{reads.push(path.basename(args[0]));return open(...args)});
+  const result=await call('search_calendar_tasks',{query:'제출',limit:1,offset:1});
+  assert.equal(result.more,true);
+  assert.deepEqual(result.results.map(row=>row.title),['제출 둘']);
+  assert.ok(!reads.includes('a.json'));
+  assert.equal(reads.filter(name=>name==='b.json').length,1);
+  await fs.unlink(path.join(notes,'b.json'));
+  const last=await call('search_calendar_tasks',{query:'제출',limit:1});
+  assert.equal(last.more,false);
+  assert.deepEqual(last.results.map(row=>row.title),['제출 셋']);
+});
+
+test('반복 검색 시 같은 쪽지의 첨부도 권한 철회 후에는 열리지 않는다',async t=>{
+  const {opts}=await fixture(t);
+  let allowed=true;
+  const call=createChatCalendar({...opts,authorize:async()=>allowed});
+  t.after(()=>call.close());
+  const args={query:'정정',open_unique:true,attachment_name:'안내.txt'};
+  assert.equal((await call('search_calendar_notes',args)).file.text,'작업 자료 b');
+  const result=await call('search_calendar_notes',args);
+  assert.equal(result.file.text,'작업 자료 b');
+  allowed=false;
+  await assert.rejects(call('search_calendar_notes',args),/권한/);
+  await assert.rejects(call('read_calendar_attachment',{note_id:result.results[0].note_id,attachment_id:result.note.attachments[0].attachment_id}),/권한/);
+});
+
+test('텍스트는 임시 사본 없이 읽고 내용 변경과 삭제를 다시 확인한다',async t=>{
+  const {opts,call}=await fixture(t);
+  const args={query:'정정',open_unique:true,attachment_name:'안내.txt'};
+  const temp=t.mock.method(fs,'mkdtemp');
+  const first=await call('search_calendar_notes',args);
+  assert.equal(first.file.text,'작업 자료 b');
+  const file=path.join(opts.inboxDir,'files','b','안내.txt');
+  await fs.writeFile(file,'\uFEFF수정 자료 b');
+  const second=await call('search_calendar_notes',args);
+  assert.notEqual(second.file.sha256,first.file.sha256);
+  assert.equal(second.file.text,'수정 자료 b');
+  assert.equal(temp.mock.callCount(),0);
+  await fs.unlink(file);
+  await assert.rejects(call('search_calendar_notes',args));
+});
+
+test('문서 본문은 같은 세션에서만 재사용하고 파일 변경·삭제를 매번 확인한다',async t=>{
+  const {opts,call}=await fixture(t);
+  const file=path.join(opts.inboxDir,'files','b','안내.hwpx');
+  await fs.writeFile(file,'원본');
+  await fs.writeFile(path.join(opts.inboxDir,'notes','b.json'),JSON.stringify({
+    id:'b',title:'가상 문서',body:'정정',verified:true,saved:[{name:'안내.hwpx',path:file}]
+  }));
+  const parser=t.mock.method(require('../hwpx-text'),'readHwpxText',f=>fs.readFile(f,'utf8'));
+  const args={query:'정정',open_unique:true,attachment_name:'안내.hwpx'};
+  for(let i=0;i<2;i++)assert.equal((await call('search_calendar_notes',args)).file.text,'원본');
+  assert.equal(parser.mock.callCount(),1);
+  const other=createChatCalendar(opts);
+  t.after(()=>other.close());
+  assert.equal((await other('search_calendar_notes',args)).file.text,'원본');
+  assert.equal(parser.mock.callCount(),2);
+  await fs.writeFile(file,'수정');
+  assert.equal((await call('search_calendar_notes',args)).file.text,'수정');
+  assert.equal(parser.mock.callCount(),3);
+  await fs.unlink(file);
+  await assert.rejects(call('search_calendar_notes',args));
+});

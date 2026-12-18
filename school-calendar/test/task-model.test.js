@@ -88,3 +88,25 @@ test('시간·교시는 선생님 입력에서만 남고 AI 답에서는 버린�
   }, '협의');
   assert.equal('time' in ai.dates[0], false);
 });
+
+test('재안내와 같은 학생부 업무만 묶고 대상·시각·행동·기간은 보존한다',()=>{
+  const { sameNotice }=require('../renderer/task-model');
+  const a={date:'2030-02-04',kind:'까지',label:'공유학교 이수 내역 학교생활기록부 기재'};
+  const b={...a,label:'[재안내] 공유학교 이수자 학생부 입력 요청'};
+  assert.ok(sameNotice(a,b));
+  for (const change of [{date:'2030-02-05'},{time:'15:00'},{kind:'그날'},{label:'공유학교 이수자 학생부 확인'},
+    {label:'(2반) 공유학교 이수자 학생부 입력'},{label:'공유학교 이수자 학생부 입력 취소'},{label:'홍가상 공유학교 이수자 학생부 입력'}])
+    assert.ok(!sameNotice(a,{...b,...change}));
+});
+
+test('재안내와 독촉은 동일한 원문 업무끼리만 묶고 별도 처리한 쪽지를 보호한다',()=>{
+  const a={date:'2030-02-03',label:'가상 연수 신청',kind:'까지'};
+  const b={...a,label:'독촉: 가상 연수 신청 요청'};
+  const left={noteId:'first',noteState:'available',sender:'가상부서',type:'할 일',title:'연수 신청'};
+  const right={...left,noteId:'second',title:'[재안내] 연수 신청'};
+  assert.ok(model.sameNotice(a,b,left,right));
+  assert.ok(!model.sameNotice(a,{...b,done:true},left,right));
+  for (const diff of [{title:'다른 연수 신청'}, {noteState:'unverified'}, {sender:'다른부서'},
+      {noteId:null},{pinned:true},{referenceSeen:true},{candidate:{}},{repeat:{}},{type:'알아 둘 것'},{reply:true}])
+    assert.ok(!model.sameNotice(a,b,left,{...right,...diff}));
+});

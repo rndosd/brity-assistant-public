@@ -87,7 +87,7 @@ body:has(#main-tab-lesson[aria-pressed=true]) #add-today, .narrow #today-label {
 :root[data-skin=brutal] #calendar-list-pane .list-tabs {gap:5px;border:0;background:none;border-radius:0;box-shadow:none}
 :root[data-skin=brutal] #calendar-list-pane .list-tabs button {border:1px solid #dbd7cf;background:white;border-radius:5px;padding:7px 8px}
 :root[data-skin=brutal] #calendar-list-pane .list-tabs button[aria-selected=true] {color:#151515;background:#bba4ff;border:1px solid #141414;box-shadow:1px 1px #141414}
-:root[data-skin=brutal] #detail-panel {border-left:1px solid var(--pl-line);box-shadow:-5px 0 16px #0001}
+:root[data-skin=brutal] :is(#detail-panel,#pick-project-dialog.note-side[open]) {border-left:1px solid var(--pl-line);box-shadow:-5px 0 16px #0001}
 :root[data-skin=brutal] #detail-panel .paper {background:#fffdf8;border-color:var(--pl-line);box-shadow:none}
 :root[data-skin=brutal] #detail-panel #task-title-view {background:#f0f9dc;border:0;box-shadow:none;padding:9px 10px}
 :root[data-skin=brutal] #detail-panel #task-title-view::after {content:none}

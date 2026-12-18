@@ -13,7 +13,7 @@ const { NoteWork } = require('./note-work');
 const { polishReply } = require('./reply-draft');
 const { openProjectHandoff, openProjectBatchHandoff, listWorkProjects, findAntigravity, projectAgents } = require('./project-handoff');
 const { apiProviders, refineWithProvider, classifierSample } = require('./ai-provider');
-const { buildNoteInput, withMaskingContext, noteActions } = require('./note-text');
+const { classificationSource, buildNoteInput, withMaskingContext, noteActions } = require('./note-text');
 const claudeCli = require('./claude-cli');
 const codexCli = require('./codex-cli');
 const { inspectCollector, collectOnce, collectChats, listChatRooms, collectRange, openBrityReply, openGoeOriginal, retryGoeAttachments } = require('./collector-link');
@@ -23,7 +23,7 @@ const taskModel = require('./renderer/task-model');
 const neis = require('./neis');
 const updater = require('./updater');
 const feedback = require('./feedback');
-const { GoogleCalendarSync } = require('./google-calendar');
+const { GoogleCalendarSync, identifyDates } = require('./google-calendar');
 const CHANGES = require('./CHANGES.json');
 const { spawn } = require('node:child_process');
 
@@ -192,7 +192,7 @@ const chatConnection = demo ? null : new (require('./chat-connection').ChatConne
 });
 let chatRestore;
 
-// 구글 캘린더로 보내기(한 방향). 앱 번호 파일이 없는 판·샘플에서는 숨긴다(google-calendar.js).
+// 구글의 업무 달력 하나와 동기화. 앱 번호 파일이 없는 판·샘플에서는 숨긴다(google-calendar.js).
 const googleCalendar = new GoogleCalendarSync({
   dataDir,
   clientFile: demo ? path.join(dataDir, 'no-google-client.json') : path.join(__dirname, 'google-client.json'),
@@ -202,9 +202,10 @@ const googleCalendar = new GoogleCalendarSync({
   },
   unprotect: value => safeStorage.decryptString(Buffer.from(value, 'base64')),
   openExternal: url => shell.openExternal(url),
-  getTasks: () => store.tasks,
-  onChange: () => publish()
+  store, getTasks: () => store.tasks,
+  onChange: () => publish(true)
 });
+store.identifyDates = (tasks,old) => googleCalendar.state.connected ? identifyDates(tasks,old) : tasks;
 store.onCommit = () => googleCalendar.schedule();
 const noteWork = new NoteWork({
   bridge: mcpShare, store, signal: lifetime.signal,
@@ -1069,7 +1070,7 @@ function bindHandlers() {
     const { note } = await store.detail(id);
     if (!note) throw new CalendarError('다듬을 원문을 불러올 수 없습니다.');
     const connection = apiProviders.get(store.aiProvider);
-    const input = buildNoteInput(withMaskingContext(note, inbox));
+    const input = buildNoteInput(classificationSource(withMaskingContext(note, inbox)),store.settings.profile);
     const route = (sender, recipients) => [sender, recipients.join(', ')].filter(Boolean).join(' → ');
     const body = [route(input.senderRole, input.recipientRoles ?? [input.recipientRole]),
       input.latestBody, ...input.quotedNotes.map(quote => [
@@ -1299,9 +1300,10 @@ function bindHandlers() {
     }
     return snapshot();
   });
-  bind('google-sync', async () => {
+  bind('google-sync', async decision => {
+    if (decision && (!['pc','google'].includes(decision.side) || !googleCalendar.view().conflicts.some(c => c.version === decision.version))) throw new CalendarError('일정이 바뀌었습니다. 다시 동기화해 주세요.');
     if (!googleCalendar.view().connected) throw new CalendarError('먼저 구글 캘린더에 연결해 주세요.');
-    await googleCalendar.sync();
+    await googleCalendar.sync(decision);
     if (googleCalendar.view().error) throw new CalendarError(googleCalendar.view().error);
     return snapshot();
   });
@@ -1794,7 +1796,7 @@ if (!app.requestSingleInstanceLock()) {
     void mcpShare.refreshInstalledBridges().catch(() => {});
     ready = (demo ? demo.seedDemo() : Promise.resolve()).then(() => store.init())
       .then(() => store.startFileTracking()).then(noteVersion).then(loadLastChatCollection).then(refresh);
-    ready.catch(() => {});
+    ready.then(() => googleCalendar.schedule(0)).catch(() => {});
     if (chatConnection) chatRestore = ready.then(() => chatConnection.restore()).catch(() => {});
     if (chatActionToken && !demo) {
       void ready.then(async () => {

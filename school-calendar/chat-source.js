@@ -84,17 +84,44 @@ function normalizeNote(raw, id, inbox) {
   return note;
 }
 
-async function linkedTasks(dataDir, ids) {
+async function taskCandidates(dataDir) {
   try {
     const saved = await jsonFile(await directory(dataDir), 'tasks.json', 128 * 1024 * 1024);
     const tasks = Array.isArray(saved) ? saved : saved?.version === 1 ? saved.tasks : null;
     if (!Array.isArray(tasks)) throw new Error();
     return tasks.filter(task => TASK.test(text(task?.id)) && !task.chatSource && !task.candidate &&
-      (task.noteId == null || task.noteId === '' || ids.has(task.noteId)));
+      (task.noteId == null || task.noteId === '' || (typeof task.noteId === 'string' && NOTE.test(task.noteId+'.json') && !reserved.test(task.noteId))));
   } catch (error) {
     if (error.code === 'ENOENT') return [];
     throw new Error('캘린더 업무 목록을 확인해 주세요.');
   }
+}
+
+async function linkedTasks(dataDir, ids) {
+  return (await taskCandidates(dataDir)).filter(task=>!task.noteId || ids.has(task.noteId));
+}
+
+// Match against tasks first, but never expose a linked hit without a fresh,
+// verified collector snapshot. Count offsets only after that check.
+async function searchTaskRows({inboxDir,dataDir}, matches, needed) {
+  const candidates = (await taskCandidates(dataDir)).filter(matches);
+  const valid = new Set(), seen = new Set(), rows = [];
+  for (let i=0; i<candidates.length && rows.length<needed;) {
+    const batch = candidates.slice(i,i+Math.min(16,needed-rows.length));
+    i += batch.length;
+    const selectedNotes = [];
+    for (const {noteId} of batch) {
+      if (!noteId || seen.has(noteId)) continue;
+      selectedNotes.push(noteId);
+      seen.add(noteId);
+    }
+    if (selectedNotes.length) {
+      const {notes} = await loadChatSource({inboxDir,selectedNotes,includeTasks:false});
+      for (const note of notes) valid.add(note.id);
+    }
+    for (const task of batch) if (!task.noteId || valid.has(task.noteId)) rows.push(task);
+  }
+  return rows;
 }
 
 // The short-lived index only narrows search candidates. Reopen each visible
@@ -174,4 +201,4 @@ async function loadChatSource({ inboxDir, dataDir, noteId, selectedNotes, includ
   return { notes, tasks };
 }
 
-module.exports = { loadChatSource, createSearchCache };
+module.exports = { loadChatSource, createSearchCache, searchTaskRows };

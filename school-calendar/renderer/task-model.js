@@ -158,6 +158,60 @@ const taskModel = (() => {
 
 
 
+  // 재안내 문구만 떼고 대상, 장소, 기한, 담당 조건은 비교에 남긴다.
+  // 원문 대조가 끝난 단일 날짜만 연결한다. 업무를 따로 고치면 이전 판정은 만료된다.
+  function noticeBasis(task) {
+    const e = task.dates?.[0];
+    if (!e || task.dates.length !== 1 || !task.noteId || task.type !== '할 일' ||
+        task.candidate || task.repeat || !checkable(e)) return null;
+    return JSON.stringify([task.noteId,task.title,e.date,e.kind,e.time,e.label,!!e.received]);
+  }
+  function reviewedLeader(task) {
+    const group=task?.noticeGroup;
+    return group?.leader && group.basis && noticeBasis(task)===group.basis ? group.leader : null;
+  }
+  function linkReviewedNotices(tasks,leader) {
+    const first=tasks[0]?.dates?.[0];
+    if (tasks.length<2 || !tasks.some(t=>t.id===leader) ||
+        new Set(tasks.map(t=>t.noteId)).size!==tasks.length ||
+        tasks.some(t=>!noticeBasis(t) || t.dates[0].date!==first.date ||
+          t.dates[0].kind!==first.kind || t.dates[0].time!==first.time ||
+          !!t.dates[0].received!==!!first.received || !!t.dates[0].done!==!!first.done))
+      throw new Error('원문과 업무 날짜를 다시 확인해 주세요.');
+    return tasks.map(t=>({...t,revision:t.revision+1,noticeGroup:{leader,basis:noticeBasis(t)}}));
+  }
+
+  function sameNotice(a,b,left,right) {
+    if (!!a.done !== !!b.done || a.date !== b.date || a.kind !== b.kind || (a.end || '') !== (b.end || '') ||
+        (a.time || '') !== (b.time || '') || !!a.received !== !!b.received ||
+        (a.timeSuggest?.time || '') !== (b.timeSuggest?.time || '')) return false;
+    const leader=reviewedLeader(left), other=reviewedLeader(right);
+    if (leader || other) return !!leader && leader===other && left.id!==right.id &&
+      left.noteState==='available' && right.noteState==='available';
+    const key = text => String(text || '').normalize('NFC').toLowerCase()
+      .replace(/^(?:\s*(?:re|fw|fwd)\s*:\s*)+/i,'')
+      .replace(/[\[(]\s*(?:다시\s*안내|재안내|알림|안내|재공지|공지|독촉|리마인드|협조\s*요청)\s*[\])]/g,'')
+      .replace(/^(?:재\s*안내|다시\s*안내|재공지|독촉|리마인드)(?:\s*[:：-]\s*|\s+)/,'')
+      .replace(/\s+/g,'').replace(/(?:드립니다|합니다|입니다|바랍니다)[.!]*$/,'')
+      .replace(/(?:다시안내|재안내|재공지|독촉|리마인드|안내|알림|요청)[.!]*$/,'')
+      .replace(/학교생활기록부|생활기록부/g,'학생부')
+      .replace(/이수(?:자|내역)(?=학생부)/g,'이수')
+      .replace(/학생부(?:기재|입력)$/,'학생부기재')
+      .replace(/[.!]+$/,'');
+    const x = key(a.label), y = key(b.label);
+    if (!x || x !== y) return false;
+    if (!left && !right) return true;
+    // 같은 이름의 수동 업무나 다른 발신자의 '명단 제출'을 함께 끝내지 않는다.
+    if (!left?.noteId || !right?.noteId || left.noteId === right.noteId ||
+        left.noteState !== 'available' || right.noteState !== 'available' ||
+        !left.sender?.trim() || left.sender.trim() !== right.sender?.trim() ||
+        left.type !== right.type || left.candidate || right.candidate ||
+        !!left.referenceSeen !== !!right.referenceSeen || !!left.pinned !== !!right.pinned ||
+        !!left.reply !== !!right.reply || left.repeat || right.repeat) return false;
+    const title = key(left.title);
+    return !!title && title === key(right.title);
+  }
+
   function checkable(entry) {
     return entry?.kind === '까지' || entry?.kind === '그날';
   }
@@ -272,7 +326,7 @@ const taskModel = (() => {
     return task?.important === true ? 2 : 0;
   }
 
-  return { priorityLevel, TYPES, DATE_KINDS, MAX_DATES, LABEL_MAX, TIME_MAX, REPEAT_EVERY, REPEAT_MAX, cleanTime, validDate, normalizeDates, lastDay, isLegacy, fromLegacy, fromResult, checkable, boxes, finished, isPinned, pinnedDue, recipientCount, addDays, semesterEnd, repeatDates, repeatLabel, canRepeat, manualLoose };
+  return { reviewedLeader, linkReviewedNotices, sameNotice, priorityLevel, TYPES, DATE_KINDS, MAX_DATES, LABEL_MAX, TIME_MAX, REPEAT_EVERY, REPEAT_MAX, cleanTime, validDate, normalizeDates, lastDay, isLegacy, fromLegacy, fromResult, checkable, boxes, finished, isPinned, pinnedDue, recipientCount, addDays, semesterEnd, repeatDates, repeatLabel, canRepeat, manualLoose };
 })();
 
 if (typeof module !== 'undefined') module.exports = taskModel;

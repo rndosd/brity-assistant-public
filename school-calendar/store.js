@@ -8,7 +8,7 @@ const { isDeepStrictEqual } = require('node:util');
 const backup = require('./backup');
 const { readyChatBatches } = require('./chat-batches');
 const chatDecisions = require('./chat-decisions');
-const { restoreNoteAnswer, withMaskingContext, resolveNoteEvidence, noteEvidenceView, noteMask } = require('./note-text');
+const { classificationSource, restoreNoteAnswer, withMaskingContext, resolveNoteEvidence, noteEvidenceView, noteMask } = require('./note-text');
 const { fileTrack, validTrack } = require('./file-track');
 const { FileMonitor, resolveFileLink, sameTrack } = require('./file-monitor');
 
@@ -1041,7 +1041,12 @@ class CalendarStore {
     return result;
   }
 
+  googleTask(id, title, which, entry) {
+    return { ...newTask(null,title,[entry]), id, type:which === 'todo' ? '할 일' : '알아 둘 것' };
+  }
+
   async commit(tasks, chatProgress = this.chatProgress) {
+    if (this.identifyDates) tasks = this.identifyDates(tasks,this.tasks);
     // Save the derived tasks and their input positions together so retries cannot duplicate a batch.
     await writeJson(this.tasksPath, chatProgress.size ? {
       version: 1, tasks, chatProgress: Object.fromEntries(chatProgress)
@@ -1675,6 +1680,12 @@ class CalendarStore {
           delete entry.shortLabel;
           delete entry.shortScope;
         }
+      }
+      // 정렬된 날짜에 편집을 시작한 행의 고유 번호를 다시 붙인다.
+      for (const entry of updates.dates) {
+        const original = input?.dates?.find(d => d?.date === entry.date && d.kind === entry.kind &&
+          (d.kind !== '까지' || d.label === entry.label && d.time === entry.time));
+        if (original?.syncId && task.dates.some(d => d.syncId === original.syncId)) entry.syncId = original.syncId;
       }
       const after = answerOf(updates);
       if (task.noteId && JSON.stringify(answerOf(task)) !== JSON.stringify(after)) {
@@ -2622,7 +2633,7 @@ class CalendarStore {
       if (automatic && (this.aiBlocked || !this.autoRefinable(task))) return null;
       if (this.refining.has(id)) return null;
       if (!note || this.inbox.status !== 'ready') throw new CalendarError('다듬을 원문을 불러올 수 없습니다.');
-      const source = withMaskingContext(note, this.notes);
+      const source = classificationSource(withMaskingContext(note, this.notes));
       this.refining.add(id);
       return { task, note: source };
     });

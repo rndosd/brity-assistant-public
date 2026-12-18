@@ -7,11 +7,52 @@ const { splitReply, normalizeHeaders } = require('./renderer/note-view');
 const { recipientCount } = require('./renderer/task-model');
 const { notePeople, studentClasses, explicitStudentNames, scheduledStudentNames, noteContacts, noteLinks, makeNoteMask } = require('./privacy');
 
+const { classifierNames, classifierText, classifierMask } = require('./privacy');
+const CLASSIFY = Symbol('classification only');
+const contextualInbox = new WeakMap();
+const peopleByInbox = new WeakMap();
+
+function inboxPeople(inbox) {
+  if (!inbox) return undefined;
+  if (!peopleByInbox.has(inbox)) {
+    const verified = Array.from(inbox.values()).filter(item => item.verified === true);
+    const known = new Map();
+    for (const item of verified) {
+      const name = person(item.sender).name;
+      if (name) known.set(name, 'person');
+    }
+    for (const name of explicitStudentNames(verified.map(item => [item.title,item.body].join('\n'))))
+      known.set(name, 'student');
+    peopleByInbox.set(inbox,known);
+  }
+  return peopleByInbox.get(inbox);
+}
+
+// Keep the established privacy filter active until the extra classifier rules are validated.
+const ENHANCED_CLASSIFICATION_MASKING = false;
+function classificationSource(note) {
+  return ENHANCED_CLASSIFICATION_MASKING ? classificationNote(note) : note;
+}
+
+function classificationNote(note) {
+  if (note[CLASSIFY]) return note;
+  return { ...note, [CLASSIFY]: inboxPeople(contextualInbox.get(note)) || true };
+}
+
+function outboundMask(note, aliases, conceal) {
+  const mask = makeNoteMask(aliases, attachmentNames(note), conceal);
+  if (!note[CLASSIFY]) return mask;
+  return value => classifierMask(value, mask);
+}
+
 const KNOWN_STUDENTS = Symbol('known students for note masking');
 const studentsByInbox = new WeakMap();
 
 function withMaskingContext(note, inbox) {
-  if (note?.verified !== true || !scheduledStudentNames([note.title, note.body].join('\n')).length) return note;
+  if (note?.verified !== true || !inbox) return note;
+  const copy = { ...note };
+  contextualInbox.set(copy,inbox);
+  if (!scheduledStudentNames([note.title, note.body].join('\n')).length) return copy;
   let known = studentsByInbox.get(inbox);
   if (!known) {
     const texts = Array.from(inbox.values()).filter(item => item.verified === true)
@@ -19,7 +60,8 @@ function withMaskingContext(note, inbox) {
     known = new Set(explicitStudentNames(texts));
     studentsByInbox.set(inbox, known);
   }
-  return { ...note, [KNOWN_STUDENTS]: known };
+  copy[KNOWN_STUDENTS] = known;
+  return copy;
 }
 
 function quotes(body) {
@@ -123,6 +165,11 @@ function noteRoles(note, thread) {
       }
     }
   });
+  if (note[CLASSIFY]) {
+    classifierNames(classifierText(parts.flat().join('\n')), (name,student) => {
+      if (!aliases.has(name) && !named.has(name)) named.set(name, student ? 'student' : 'person');
+    },note[CLASSIFY] === true ? undefined : note[CLASSIFY]);
+  }
   let student = 0;
   let targetIndex = 0;
   for (const [name, type] of named) {
@@ -139,7 +186,7 @@ function noteRoles(note, thread) {
 function noteMask(note, conceal) {
   const item = note || {};
   const thread = quotes(item.body || '');
-  return makeNoteMask(noteRoles(item, thread).aliases, attachmentNames(item), conceal);
+  return outboundMask(item, noteRoles(item, thread).aliases, conceal);
 }
 
 function attachmentNames(note) {
@@ -245,7 +292,7 @@ function profileValue(profile) {
 function buildNoteInput(note, profile) {
   const thread = quotes(note.body || '');
   const { senderRole, recipientRoles, quoteRoles, aliases } = noteRoles(note, thread);
-  const mask = makeNoteMask(aliases, attachmentNames(note));
+  const mask = outboundMask(note, aliases);
   const details = profileValue(profile);
   const recipientProfile = details && Object.fromEntries(Object.entries(details).map(([name, value]) => [
     name, typeof value === 'string' ? mask(value) : Array.isArray(value) ?
@@ -261,7 +308,7 @@ function buildNoteInput(note, profile) {
   };
 }
 
-const MASKED_EVIDENCE_TEXT = /\[(?:나|동명이인|(?:상대|학생|대상) \d+|링크|주민등록번호|학생 번호|계좌번호|상세 주소|비밀번호|전화번호|이메일|인용 머리말 확인 필요)\]/g;
+const MASKED_EVIDENCE_TEXT = /\[(?:나|동명이인|(?:상대|학생|대상) \d+|링크|개인정보|생년월일|주민등록번호|학생 번호|계좌번호|상세 주소|비밀번호|전화번호|이메일|인용 머리말 확인 필요)\]/g;
 
 function evidencePanes(body) {
   const parts = splitReply(body);
@@ -344,4 +391,4 @@ function cleanReplyBody(body) {
   ])].filter(Boolean).join('\n');
 }
 
-module.exports = { buildNoteInput, cleanReplyBody, profileValue, trialDatetime, noteActions, noteMask, restoreNoteAnswer, withMaskingContext, resolveNoteEvidence, noteEvidenceView };
+module.exports = { classificationSource, classificationNote, buildNoteInput, cleanReplyBody, profileValue, trialDatetime, noteActions, noteMask, restoreNoteAnswer, withMaskingContext, resolveNoteEvidence, noteEvidenceView };

@@ -83,7 +83,7 @@ contextBridge.exposeInMainWorld('calendar', {
   sendFeedback: message => invoke('calendar:feedback', String(message ?? '')),
   connectGoogle: () => invoke('calendar:google-connect'),
   disconnectGoogle: removeCalendars => invoke('calendar:google-disconnect', removeCalendars === true),
-  syncGoogle: () => invoke('calendar:google-sync'),
+  syncGoogle: decision => invoke('calendar:google-sync', decision),
   setLoginStart: enabled => invoke('calendar:login-start', enabled === true),
   checkUpdate: () => invoke('calendar:update-check'),
   applyUpdate: () => invoke('calendar:update-apply'),

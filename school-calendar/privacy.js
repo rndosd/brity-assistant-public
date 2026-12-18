@@ -302,4 +302,99 @@ function makeNoteMask(aliases, attachmentNames = [], conceal = (_original, label
   };
 }
 
-module.exports = { findPersonalInfo, roster, notePeople, studentClasses, explicitStudentNames, scheduledStudentNames, noteContacts, noteLinks, makeNoteMask };
+// 분류에만 쓰는 보강 규칙. 날짜, 반, 교시, 장소 등 업무의 조건을 유지한다.
+const CLASS_NAME = new RegExp('(?<![\\d-])(?:[1-6][ \\t]*학년[ \\t]*\\d{1,2}반|[1-6]-\\d{1,2})(?:[ \\t]*\\d{1,2}번|-\\d{1,2})?[ \\t]+([가-힣]{3})(?=' + NAME_PARTICLE + '(?![가-힣]))','g');
+const FIELD_NAME = /(학생명|학생 이름|성명|성함|이름|보호자명?|학부모명?|담당(?:자|교사)?|신청자|작성자|예금주|대상 학생)[ \t]*[:：=][ \t]*([가-힣]{2,4})(?![가-힣])/g;
+const CELL_NAME = /^(?:(?:학생|보호자|학부모|교사|담당자)?(?:성명|성함|이름|명)|보호자|학부모|담당자)$/;
+const CELL_PRIVATE = /^(?:학생|학부모|보호자)?(?:학번|학생번호|생년월일|주민등록번호|전화번호|휴대폰|휴대전화|계좌번호|집주소|연락처)$/;
+const SCHOOL_WORD = /^(?:담당자|담임교사|전체|대상자|해당자|학교|학생회|학년부|교무부|연구부|행정실|학년|방과후|학급|평가|연수|방학|학예회|학습지|교육|안전교육|학교폭력|현장체험|운영|행사|운동회|운동장|장학금|체육관|시간표|등교일|교과서|시간표|신청서|수학여행|전교|교실|상담|정상수업|급식|학급별|가정통신|준비물|체육|미술|음악|국어|영어|수학|과학|사회|체험|종례|회의|대상|미정|없음|교체|변경|공개수업|미제출자|교장|교감)$/;
+function classifierNames(text, add, known) {
+  if (known) {
+    // 일반 명사 + '학생'도 이름 후보가 될 수 있으므로 역할·업무·대상 표현은 제외한다.
+    for (const [,name] of text.matchAll(/(?<![가-힣A-Za-z0-9])([가-힣]{3})(?![가-힣A-Za-z0-9])/g)) {
+      if (!known.has(name) || !SURNAMES.includes(name[0]) || !plausibleName(name) || SCHOOL_WORD.test(name)) continue;
+      if (/^(?:전교생|학부모|신청자|희망자|미등록|관심이|참가자|중학생|초등생|고등부|교직원|신입생|재학생|전입생|장학생|선수단|교육비|입학생|해당자|생활관|학년별|안내장|수강생|학년군|체험단|동아리|이수자|방과후|학교장|선도부|학급별|장애인|교장실|입학식|특수반|관악부|다문화|중학교|학생회|졸업생|졸업식|어린이|미제출|학습지|교육청|중학년|지원금|일반고|고학년|저학년|유치원|선정자|저소득|일반반|수영장|등교시|참여자|해당반|학교별|대상반|외국인|교내외|수업중|교장상|우리반|지원자|교육용|초등부|생활부|사랑반|공유반|전학생|유치부|학생용|학생은|학생들|지역별)$/.test(name)) continue;
+      add(name,known.get(name) === 'student');
+    }
+  }
+  const accept = (name, student, field = false) => {
+    if (/^[가-힣]{2,4}$/.test(name) && (field || SURNAMES.includes(name[0]) && name.length === 3) &&
+        plausibleName(name) && !SCHOOL_WORD.test(name)) add(name, student);
+  };
+  for (const [,name] of text.matchAll(CLASS_NAME)) {
+    if (!SCHOOL_WORD.test(name)) accept(name.replace(/^([가-힣]{3})[이가은는의을를]$/,'$1'),true);
+  }
+  for (const [,name] of text.matchAll(/(?<![가-힣])([가-힣]{3})(?=[ \t]*\([1-6](?:-|\s*학년\s*)\d{1,2}(?:반)?\))/g))
+    accept(name,true);
+  for (const [,name] of text.matchAll(/(?:보호자|학부모|아버지|어머니)[ \t]+([가-힣]{3})(?![가-힣])/g))
+    if (!/^(?:연락처|전화로|동의서|안내문|설문지|설명회|상담일|신청서|총회에|참여자)$/.test(name)) accept(name,false);
+  for (const [,field,name] of text.matchAll(FIELD_NAME)) accept(name,/학생|성명|이름/.test(field),true);
+  for (const [,name] of text.matchAll(/(?<![가-힣])([가-힣]{3})(?=[ \t]*(?:보호자|학부모|조퇴|결석|지각|학생의|학생에게|병결|보건실|전출|전입|결석계|출석인정|진료))/g)) accept(name,true);
+  for (const [,names] of text.matchAll(/(?:명단|대상자|참가자|학생들?)[ \t]*[:：][ \t]*([가-힣]{2,4}(?:[ \t]*[,·/][ \t]*[가-힣]{2,4})*)(?![가-힣])/g))
+    for (const name of names.split(/[ \t,·/]+/)) accept(name,true);
+  classifierTable(text,(name,header)=>accept(name,/학생|이름|성명/.test(header),true));
+}
+
+// 셀 안의 쉼표와 CSV의 큰따옴표를 구분한다. TSV에는 쉼표가 있어도 칸이 늘지 않는다.
+function tableCells(line, separator) {
+  const cells = [];
+  let start = 0, quoted = false;
+  for (let i = 0; i < line.length; i++) {
+    if (line[i] === '"' && (quoted || line.slice(start,i).trim() === '')) {
+      if (quoted && line[i+1] === '"') i++;
+      else quoted = !quoted;
+    } else if (!quoted && line[i] === separator) {
+      cells.push(line.slice(start,i));
+      start = i + 1;
+    }
+  }
+  cells.push(line.slice(start));
+  return cells;
+}
+
+function classifierTable(text, visit) {
+  let columns, separator;
+  return text.split('\n').map(line => {
+    if (!/[,\t|]/.test(line)) { columns = null; return line; }
+    const sep = columns && line.includes(separator) ? separator :
+      line.includes('\t') ? '\t' : line.includes('|') ? '|' : ',';
+    const parts = tableCells(line,sep);
+    const values = parts.map(cell => cell.trim().replace(/^"|"$/g,'').trim());
+    const headers = values.map(v=>v.replace(/\s+/g,''));
+    if (headers.includes('번호')) columns = null;
+    if (headers.some(v => CELL_NAME.test(v) || CELL_PRIVATE.test(v))) {
+      columns = headers;
+      separator = sep;
+      return line;
+    }
+    if (!columns || separator !== sep) { columns = null; return line; }
+    for (let i = 0; i < Math.min(columns.length,parts.length); i++) {
+      if (!values[i]) continue;
+      if (CELL_NAME.test(columns[i])) {
+        if (visit) visit(values[i],columns[i]);
+        else if (!/^\[(?:나|동명이인|(?:학생|대상|상대) \d+)\]$/.test(values[i])) parts[i] = '[개인정보]';
+      }
+      if (CELL_PRIVATE.test(columns[i]) || columns[i] === '번호') parts[i] = '[개인정보]';
+    }
+    return parts.join(separator);
+  }).join('\n');
+}
+
+function classifierText(value) {
+  return String(value ?? '').replace(/[\u200b\u2060\ufeff]/g,'').replace(/[０-９]/g,c=>String(c.charCodeAt(0)-65296))
+    .replace(/[‐‑‒–−－]/g,'-').normalize('NFC');
+}
+
+function classifierMask(text, mask) {
+  return classifierTable(mask(classifierText(text)
+    .replace(/((?:전화(?:번호)?|휴대폰|연락처|문의)[ \t]*[:：=]?[ \t]*)(0(?:2|[3-6]\d|70)\d{7,8})(?!\d)/g,'$1[전화번호]')
+    .replace(/(?<!\d)01[016789]\)[ \t]*\d{3,4}[-. ]?\d{4}(?!\d)/g,'[전화번호]')
+    .replace(/((?:생년월일|생일|출생일|생년)[ \t]*[:：=]?[ \t]*)(?:\d{6,8}|\d{2,4}[.\/년 -]+[ \t]*\d{1,2}[.\/월 -]+[ \t]*\d{1,2}일?)(?!\d)/g,'$1[생년월일]')
+    .replace(/((?:자택|거주지|집[ \t]*주소|주소지|도로명주소|주소)[ \t]*[:：=][ \t]*)(?!https?:|www\.)(?:[가-힣0-9.]+[ \t]+){0,6}[가-힣0-9.]+(?:로|길|동|리)[ \t]*\d+(?:-\d+)?호?/g,'$1[상세 주소]')
+    .replace(/((?:은행|계좌(?:번호)?|입금계좌)[ \t]*[:：=]?[ \t]*(?:[가-힣]{2,6}[ \t]*)?)(\d{2,6}(?:-\d{2,8}){2,3}|\d{10,16})(?!\d)/g, (all,p,n)=>ISO_DAY.test(n)?all:p+'[계좌번호]')
+    .replace(/(?<!\d)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])[1-8]\d{6}(?!\d)/g,'[주민등록번호]')
+    .replace(/((?:학번|학생[ \t]*번호)[ \t]*[:：=]?[ \t]*)\d{1,10}(?![\d-])/g,'$1[학생 번호]')
+    ).replace(/((?:[1-6][ \t]*학년[ \t]*\d{1,2}반|[1-6]-\d{1,2}))(?:[ \t]*\d{1,2}번|-\d{1,2})(?=[ \t]+\[(?:학생 \d+|동명이인)\])/g,'$1 [학생 번호]'));
+}
+
+module.exports = { classifierNames, classifierText, classifierMask, findPersonalInfo, roster, notePeople, studentClasses, explicitStudentNames, scheduledStudentNames, noteContacts, noteLinks, makeNoteMask };
