@@ -1948,9 +1948,7 @@ function rowTitle(text) {
 
 function markUnreadRow(row, pick) {
   row.classList.add('unread');
-  const dot = element('span', 'unread-dot');
-  dot.setAttribute('aria-hidden', 'true');
-  pick.prepend(dot, element('span', 'sr-only', '안 읽음 '));
+  pick.prepend(element('span', 'sr-only', '안 읽음 '));
 }
 
 function updateTab(view, total, unread) {

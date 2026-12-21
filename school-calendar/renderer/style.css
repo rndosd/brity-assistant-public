@@ -247,9 +247,10 @@ button:disabled { cursor: default; opacity: .5; }
 .list-tabs button[aria-selected="true"] .tab-counts > b { color: var(--sheet); }
 .tab-unread { display: inline-flex; align-items: center; gap: 3px; color: var(--red); }
 .list-tabs button[aria-selected="true"] .tab-unread { color: #ffada6; }
-.unread-dot, .tab-unread::before { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
-.tab-unread::before { content: ""; }
-.unread-dot { color: var(--red); }
+.tab-unread::before, .row-when::after { content: ""; width: 6px; height: 6px; border-radius: 50%; flex: none; }
+.tab-unread::before { background: currentColor; }
+/* 읽어도 날짜와 제목은 움직이지 않도록 날짜 뒤에 점 자리를 남긴다. */
+.row.unread .row-when::after { background: var(--red); }
 .inbox-note { font-size: 12px; color: var(--ink-2); margin-bottom: 8px; }
 .inbox-note:empty { display: none; }
 .setup-note { font-size: 12px; color: var(--ink-2); margin: -2px 0 10px; line-height: 1.5; }
@@ -273,7 +274,7 @@ button:disabled { cursor: default; opacity: .5; }
 .row-title { flex: 1 1 7em; min-width: 0; }
 .row-text { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row-action { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: .9em; color: var(--ink-2); }
-.row-when { flex: none; font-size: 12px; color: var(--ink-3); }
+.row-when { flex: none; display: inline-flex; align-items: center; gap: 6px; margin-inline-start: auto; font-size: 12px; color: var(--ink-3); }
 .row .pick .flag { flex: none; margin-left: 0; }
 .rows .row { padding-block: 4px; }
 #reference-list .check:has(> .nomark) { display: none; }
