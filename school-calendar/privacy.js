@@ -138,6 +138,15 @@ function plausibleName(name) {
   return !NOT_NAME.test(name) && !ORDINARY_WORDS.has(name) && !GROUP_STUDENT_WORD.test(name);
 }
 
+const TIME_EXPRESSION = /^(?:(?:오늘|내일|금일|당일|지금|오전|이번)(?:은|도|만|에)|(?:어제|오후)(?:는|도|만|에)|나중에|사전에|이후에|이전에)$/u;
+const STUDENT_DESCRIPTION = /^(?:전입한|전출한|지각한|지원한|지원자|참가자|참여자|희망자|선정자|결석자)$/u;
+
+// '학생' 앞에 붙은 시간과 대상 표현은 이름으로 추정하지 않는다. 이름 칸과 명단은 따로 처리한다.
+function studentSubjectNames(names) {
+  if (TIME_EXPRESSION.test(names) || STUDENT_DESCRIPTION.test(names)) return [];
+  return names.split(STUDENT_SUBJECT_SEPARATOR).filter(plausibleName);
+}
+
 function notePeople(text, senderName) {
   const explicit = new Set();
   const students = new Set();
@@ -149,7 +158,7 @@ function notePeople(text, senderName) {
       STUDENT_CHECK.test(sentence) && (CHECK_SUBJECT_CUE.test(sentence) || CHECK_EXCEPTION.test(sentence)) ||
       /평가(?:지|표|서)?/.test(sentence) && OFFER_OR_REQUEST.test(sentence);
     for (const [match, names, particle] of sentence.matchAll(STUDENT_SUBJECTS)) {
-      const people = names.split(STUDENT_SUBJECT_SEPARATOR).filter(plausibleName);
+      const people = studentSubjectNames(names);
       const direct = /^(?:에게|한테|께)$/.test(particle) && SEND_REQUEST.test(sentence.slice(match.index + match.length));
       for (const name of people) {
         students.add(name);
@@ -210,7 +219,7 @@ function explicitStudentNames(texts) {
   const found = new Set();
   for (const text of texts) {
     for (const [, names] of String(text ?? '').matchAll(STUDENT_SUBJECTS)) {
-      for (const name of names.split(STUDENT_SUBJECT_SEPARATOR).filter(plausibleName)) found.add(name);
+      for (const name of studentSubjectNames(names)) found.add(name);
     }
   }
   return [...found];
@@ -308,6 +317,7 @@ const FIELD_NAME = /(학생명|학생 이름|성명|성함|이름|보호자명?|
 const CELL_NAME = /^(?:(?:학생|보호자|학부모|교사|담당자)?(?:성명|성함|이름|명)|보호자|학부모|담당자)$/;
 const CELL_PRIVATE = /^(?:학생|학부모|보호자)?(?:학번|학생번호|생년월일|주민등록번호|전화번호|휴대폰|휴대전화|계좌번호|집주소|연락처)$/;
 const SCHOOL_WORD = /^(?:담당자|담임교사|전체|대상자|해당자|학교|학생회|학년부|교무부|연구부|행정실|학년|방과후|학급|평가|연수|방학|학예회|학습지|교육|안전교육|학교폭력|현장체험|운영|행사|운동회|운동장|장학금|체육관|시간표|등교일|교과서|시간표|신청서|수학여행|전교|교실|상담|정상수업|급식|학급별|가정통신|준비물|체육|미술|음악|국어|영어|수학|과학|사회|체험|종례|회의|대상|미정|없음|교체|변경|공개수업|미제출자|교장|교감)$/;
+
 function classifierNames(text, add, known) {
   if (known) {
     // 일반 명사 + '학생'도 이름 후보가 될 수 있으므로 역할·업무·대상 표현은 제외한다.
@@ -318,6 +328,7 @@ function classifierNames(text, add, known) {
     }
   }
   const accept = (name, student, field = false) => {
+    if (!field && (TIME_EXPRESSION.test(name) || STUDENT_DESCRIPTION.test(name) || /^(?:연수회|봉사단)$/.test(name))) return;
     if (/^[가-힣]{2,4}$/.test(name) && (field || SURNAMES.includes(name[0]) && name.length === 3) &&
         plausibleName(name) && !SCHOOL_WORD.test(name)) add(name, student);
   };

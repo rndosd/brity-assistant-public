@@ -13,7 +13,7 @@ const typeLabels = { '할 일': '할 일', '알아 둘 것': '확인할 것', '�
 const aiNames = { claude: 'Claude Code · Haiku', codex: 'Codex', openai: 'OpenAI API · Luna', anthropic: 'Claude API · Haiku', factchat: '서룡 팩트챗 API · Luna' };
 const state = {
   snapshot: { tasks: [], messages: [], inbox: { status: 'loading', pending: 0 } },
-  messenger: { name: '브리티', fullName: '브리티 메신저', appName: '브리티 메신저 캘린더', calendarName: '브리티 캘린더', calendarServer: 'brity_calendar', supportsChats: true, noteAction: 'reply' },
+  messenger: { name: '브리티', fullName: '브리티 메신저', appName: '메신저 캘린더', calendarName: '브리티 캘린더', calendarServer: 'brity_calendar', supportsChats: true, noteAction: 'reply' },
   month: new Date(), dayKey: '', selected: null, detailToken: 0, detail: null,
   spanColors: new Map(), expandedForwarded: new Set(), selectedChat: null, forwardedDraft: null,
   chatLoaded: false, readingSelection: false, dirty: false, revision: null, saving: false,
@@ -726,14 +726,14 @@ function spanPiece(span, dateKey, weekFirst, today) {
   return piece;
 }
 
-// 그날 칸에서 끝낸 마감과 다 본 알아 둘 것은 뒤로 보낸다.
-function closedEntry({ task, entry }) {
-  return entry.done === true || (task.type === '알아 둘 것' && task.referenceSeen === true);
+// 확인할 것은 날짜나 기간이 있어도 왼쪽 목록에서 읽는다. 원본 날짜는 유지한다.
+function onMonthCalendar(task) {
+  return task?.type === '할 일';
 }
 
 function selectedReceived(today = key(new Date())) {
   const task = state.snapshot.tasks.find(item => item.id === state.selected);
-  if (!task?.noteId || task.type === '없음' || !task.dates?.length) return null;
+  if (!task?.noteId || !onMonthCalendar(task) || !task.dates?.length) return null;
   const start = receivedDay(task.datetime || '');
   return start && task.dates.some(entry => start < rolledDay(task, entry, today)) ? start : null;
 }
@@ -1308,7 +1308,7 @@ function renderPickProject() {
   $('note-files').inert = session.busy;
   $('pick-project-send').disabled = !count || session.busy || session.loading || !session.folder || session.installed === false;
   $('pick-project-agent').disabled = $('pick-project-folder').disabled = $('pick-project-intent').readOnly = session.busy;
-  if (session.installed === false) setMessage('pick-project-status', workAgents[agent] + ' 실행 앱을 찾지 못했습니다. 설정 → 에이전트에서 설치 안내를 확인해 주세요.', true);
+  if (session.installed === false) setMessage('pick-project-status', workAgents[agent] + ' 실행 앱을 찾지 못했습니다. 설정 → AI 채팅에서 설치 안내를 확인해 주세요.', true);
 }
 
 function closePickProject(sent = false) {
@@ -1636,7 +1636,7 @@ function renderMonth() {
   const items = new Map();
   const spans = [];
   for (const task of state.snapshot.tasks) {
-    if (task.type === '없음') continue;
+    if (!onMonthCalendar(task)) continue;
     (task.dates || []).forEach((entry, index) => {
       if (entry.kind === '기간' && entry.end) { spans.push({ task, entry, index }); return; }
       // 끝내지 않은 기한 없는 할 일은 받은 날이 아니라 오늘 칸에 뜬다.
@@ -1732,7 +1732,7 @@ function renderMonth() {
     const list = element('div', 'day-items');
 
 
-    const dayTasks = mergeSame(items.get(dateKey) || [], today).sort((a, b) => Number(closedEntry(a)) - Number(closedEntry(b)) ||
+    const dayTasks = mergeSame(items.get(dateKey) || [], today).sort((a, b) => Number(!!a.entry.done) - Number(!!b.entry.done) ||
       Number(!!a.rolled) - Number(!!b.rolled) ||
       Number(isCandidate(a.task)) - Number(isCandidate(b.task)) ||
       timeOrder(a.entry.time) - timeOrder(b.entry.time) ||
@@ -3704,6 +3704,7 @@ function selectTask(id, focusKey, origin = null) {
 
 // 왼쪽 목록에서 고르면 달력을 그 업무의 달로 옮긴다. 이미 보이는 달에 걸려 있으면 그대로 둔다.
 function showTaskMonth(task, entry) {
+  if (!onMonthCalendar(task)) return;
   const shown = key(monthOf(state.month)).slice(0, 7);
   const inShown = item => item.date.slice(0, 7) <= shown && lastDay(item).slice(0, 7) >= shown;
   const today = key(new Date());
@@ -4256,6 +4257,116 @@ async function collectNow() {
 }
 
 // 서룡 판이 아니면 팩트챗을 목록에서 빼고 개인 OpenAI API를 권장으로 둔다.
+// 설정의 빠른 선택은 기존 select와 같은 저장·시험 경로를 사용한다.
+let editingProvider = false;
+const providerSelect = $('ai-provider');
+const providerChoices = $('provider-choices');
+const providerForm = $('provider-form');
+const providerButtons = new Map();
+
+function selectProvider(value) {
+  if (state.testingAi) return;
+  if (providerSelect.value !== value) $('ai-key').value = '';
+  providerSelect.value = value;
+  editingProvider = true;
+  setMessage('ai-status', '');
+  renderAiSettings();
+}
+
+function renderProviderChoices() {
+  const current = state.snapshot.aiProvider || 'none';
+  const offered = !providerSelect.querySelector('[value=factchat]').disabled;
+  const recommended = offered ? 'factchat' : 'openai';
+  const selected = providerSelect.value;
+  const configuring = editingProvider || current === 'none';
+  $('provider-change').hidden = !!state.demo || current === 'none' || configuring;
+  $('provider-picker').hidden = !configuring;
+  $('provider-cancel').hidden = current === 'none';
+  $('provider-cancel').disabled = $('provider-change').disabled = !!state.testingAi;
+  $('provider-manual').hidden = current === 'none' || selected === 'none';
+  $('provider-manual').disabled = !!state.testingAi;
+
+  for (const [key, btn] of providerButtons) {
+    const chosen = key === selected;
+    btn.parentElement.hidden = key === 'factchat' && !offered;
+    btn.disabled = !!state.testingAi;
+    btn.setAttribute('aria-expanded', String(chosen));
+    btn.querySelector('em').hidden = key !== recommended;
+    const action = ['claude','codex'].includes(key) ? '연결' : '키 입력';
+    btn.querySelector('.provider-action').textContent = chosen ? '선택됨' : action + '  ›';
+  }
+  const target = selected === 'none' ? document.querySelector('.provider-tools') : providerButtons.get(selected)?.parentElement;
+  if (target && providerForm.parentElement !== target) target.append(providerForm);
+  $('automatic').closest('.setting-check').hidden = current === 'none' || !!state.demo;
+  $('provider-links').hidden = [...$('provider-links').children].every(b => b.hidden);
+  $('ai-key').disabled = !!state.testingAi;
+
+}
+
+for (const button of providerChoices.querySelectorAll('[data-provider]')) {
+  const key = button.dataset.provider;
+  providerButtons.set(key, button);
+  button.addEventListener('click', () => {
+    selectProvider(key);
+    if (['codex','claude'].includes(key)) $('ai-connect').focus();
+    else $('ai-key').focus();
+  });
+}
+$('provider-change').addEventListener('click', () => selectProvider(state.snapshot.aiProvider));
+$('provider-manual').addEventListener('click', () => {
+  selectProvider('none');
+  $('ai-connect').focus();
+});
+$('provider-cancel').addEventListener('click', () => {
+  selectProvider(state.snapshot.aiProvider);
+  $('ai-key').value = '';
+  editingProvider = false;
+  renderAiSettings();
+  $('provider-change').focus();
+});
+$('ai-key').addEventListener('keydown', event => {
+  if (event.key === 'Enter' && !event.isComposing && !event.repeat) {
+    event.preventDefault();
+    $('ai-connect').click();
+  }
+});
+
+function setupChoiceButtons(id) {
+  const select = $(id);
+  const group = element('div', 'choice-buttons');
+  group.setAttribute('role', 'group');
+  group.setAttribute('aria-label', select.parentElement.firstChild.textContent.trim());
+  select.hidden = true;
+  select.parentElement.replaceWith(group);
+  const label = element('span', 'choice-label', group.getAttribute('aria-label'));
+  function redraw() {
+    group.replaceChildren(label, select);
+    for (const option of select.options) {
+      const button = element('button', 'button', option.textContent);
+      button.type = 'button';
+      button.disabled = option.disabled;
+      button.setAttribute('aria-pressed', String(option.selected));
+      button.addEventListener('click', () => {
+        select.value = option.value;
+        select.dispatchEvent(new Event('change', {bubbles:true}));
+        for (const b of group.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b === button));
+      });
+      group.append(button);
+    }
+  }
+  redraw();
+  return redraw;
+}
+const refreshProfileChoices = ['profile-workplace','profile-school-level','profile-role'].map(setupChoiceButtons);
+$('profile-school-level').addEventListener('change', () => queueMicrotask(refreshProfileChoices[2]));
+$('backup-toggle-files').addEventListener('click', () => {
+  const files = [$('backup-note-files'), $('backup-lesson-files'), $('backup-result-files')];
+  const checked = !files.every(input => input.checked);
+  files.forEach(input => { input.checked = checked; });
+  showBackupTotal();
+});
+
+
 function fillAiChoices() {
   const offered = state.snapshot.factchatOffered !== false;
   const select = $('ai-provider');
@@ -4292,28 +4403,33 @@ function renderAiSettings() {
   $('ai-provider').disabled = !!state.testingAi;
   $('ai-connect').disabled = !!state.testingAi || (provider === 'none' && state.snapshot.aiProvider === 'none');
   $('ai-connect').textContent = state.testingAi ? '연결 시험 중…' : provider === 'none' ? 'AI 연결 끄기'
-    : provider === state.snapshot.aiProvider ? '연결 다시 시험' : '연결 시험 및 저장';
+    : provider === state.snapshot.aiProvider ? '연결 다시 시험' : '연결 확인 후 저장';
   $('ai-hint').textContent = anthropic ? 'Anthropic 콘솔에서 만든 키(sk-ant-로 시작)를 붙여 넣으세요. Haiku 모델을 쓰고, 쓴 만큼 그 계정에 청구됩니다. 비용은 쪽지 100건에 약 100원입니다. 연결 시험에는 가짜 쪽지를 사용합니다.'
 
     : isApi ? 'API 키를 붙여 넣으세요. 비용은 쪽지 100건에 약 100원입니다. 연결 시험에는 가짜 쪽지를 사용합니다.' : provider === 'none' ? 'AI 연결 없이도 쪽지를 가져오고 달력에 기록할 수 있습니다.'
     : provider === 'claude' ? 'Claude Pro 이상 계정으로 이용합니다. 연결할 때 필요한 설치와 로그인을 안내합니다.'
     : 'ChatGPT Plus 이상 계정으로 이용합니다. 연결할 때 필요한 설치와 로그인을 안내합니다.';
+  renderProviderChoices();
 }
 
 
 function renderAiConnected() {
   const box = $('ai-connected');
-  box.hidden = !!state.demo;
+  box.hidden = !!state.demo || !state.snapshot.aiProvider || state.snapshot.aiProvider === 'none';
   const provider = state.snapshot.aiProvider ?? 'none';
   const connected = provider !== 'none' && !!aiNames[provider];
 
   const failed = connected && state.aiCheckFailed === provider;
+  $('settings-ai-dot').hidden = !!state.demo || connected;
+  $('classification-sample').hidden = !connected || editingProvider || failed || !!state.demo;
+  $('classification-kind').textContent = state.snapshot.automatic ? '자동 분류 예시 · 할 일' : '직접 분류 예시';
+  $('classification-date').textContent = state.snapshot.automatic ? '12월 18일 오후 4시 마감' : '직접 날짜와 종류를 정합니다.';
   box.classList.toggle('off', !connected || failed);
   const mark = element('span', 'mark', connected && !failed ? '✓' : '!');
   mark.setAttribute('aria-hidden', 'true');
   const detail = failed ? '방금 연결 시험이 실패했습니다. 아래 안내를 확인해 주세요.'
     : connected ? (state.snapshot.automatic ? '새 쪽지는 자동으로 정리합니다.' : '새 쪽지 자동 분류가 꺼져 있습니다.')
-      : '아래에서 방식을 고르고 ‘연결 시험 및 저장’을 누르세요.';
+      : '아래에서 방식을 고르고 ‘연결 확인 후 저장’을 누르세요.';
   const label = failed ? `연결 확인 실패 · ${aiNames[provider]}` : connected ? `AI 연결됨 · ${aiNames[provider]}` : '아직 AI 연결 전입니다';
   box.replaceChildren(mark, document.createTextNode(label), element('span', 'detail', detail));
 }
@@ -4323,11 +4439,112 @@ function renderAiConnected() {
 
 
 
-const SETTINGS_TABS = ['ai', 'role', 'agents', 'fetch', 'look', 'google', 'about'];
+const SETTINGS_TABS = ['fetch', 'ai', 'role', 'agents', 'look', 'google', 'about'];
 let settingsTab = 'ai';
 try { const saved = localStorage.getItem('calendar-settings-tab'); if (SETTINGS_TABS.includes(saved)) settingsTab = saved; } catch {}
 
+const settingsIndex = [
+  ['ai','쪽지 정리 · AI 연결','ai-settings','API 루나 키 요금 결제 Claude ChatGPT 답장'],
+  ['ai','새 쪽지 자동 분류','automatic','AI 정리 기준'],
+  ['role','학교 · 내 역할','profile-settings','전담 담당 학년 과목 교육청 담임 소속'],
+  ['agents','AI 채팅 연결','agent-pick-codex','MCP 에이전트 Codex Claude 발송 권한 검색 프로젝트'],
+  ['agents','프로젝트 앱 설치와 사용법','project-help','설치 안내 Antigravity'],
+  ['agents','직접 설정 · 연결 확인','mcp-settings-actions','MCP 복사 안내 영상'],
+  ['fetch','자동 가져오기','auto-notes','쪽지 주기'],
+  ['fetch','가져올 대화방','chat-fetch','방 목록 채팅'],
+  ['fetch','지난 쪽지 불러오기','range-settings','기간 날짜'],
+  ['fetch','첨부 저장 폴더','downloads-settings','다운로드 파일'],
+  ['look','마감 알림','alert-settings','알람'],
+  ['look','스킨 · 화면 꾸미기','skin-settings','색 테마'],
+  ['look','글꼴 · 글자 크기','font-settings','폰트 확대'],
+  ['google','학사일정 · 급식','school-settings','나이스 학교'],
+  ['google','구글 캘린더','google-settings','동기화 달력 연동'],
+  ['about','백업 · 복원','backup-settings','새 PC 이전 복구 ZIP 폴더 연결 옮긴 자료 파일 찾기'],
+  ['about','자동 실행','login-start-row','시작'],
+  ['about','바탕 화면 바로 가기','shortcut-row','아이콘'],
+  ['about','버전 · 업데이트','app-version','설명서 바뀐 점']
+];
+const settingsSearch = $('settings-search'), settingsResults = $('settings-results');
+function hideSettingsSearch() {
+  settingsResults.hidden = true;
+  settingsSearch.setAttribute('aria-expanded','false');
+}
+function jumpSetting(id) {
+  if (id.startsWith('chat-access')) $('chat-access').open = true;
+  const node = $(id);
+  if (node.tagName === 'DETAILS') node.open = true;
+  if (id === 'chat-fetch') $('chat-room-settings').open = true;
+  const target = node.matches('button,input,select') ? node : [...node.querySelectorAll('summary,button,select,input')].find(n => !n.disabled && n.offsetWidth);
+  target?.focus({preventScroll:true});
+  node.scrollIntoView({block:'start'});
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches)
+    node.animate([{outline:'2px solid var(--blue)'},{outline:'2px solid transparent'}],1100);
+}
+function searchSettings() {
+  const q = settingsSearch.value.trim().toLowerCase().replaceAll(' ','');
+  settingsResults.replaceChildren();
+  for (const [tab,label,id,keywords] of settingsIndex) {
+    if ($(id).closest('[hidden]') || !(label+keywords).toLowerCase().replaceAll(' ','').includes(q)) continue;
+    const b = element('button',null,label);
+    b.type='button';
+    b.append(element('span',null,'→'));
+    b.addEventListener('click',()=>{
+      settingsSearch.value='';
+      showSettingsTab(tab);
+      jumpSetting(id);
+    });
+    settingsResults.append(b);
+  }
+  if (!settingsResults.children.length) settingsResults.textContent='일치하는 설정이 없습니다.';
+  settingsResults.hidden=false;
+  settingsSearch.setAttribute('aria-expanded','true');
+}
+settingsSearch.addEventListener('input',searchSettings);
+settingsSearch.addEventListener('focus',searchSettings);
+settingsSearch.addEventListener('click',searchSettings);
+$('settings-dialog').addEventListener('pointerdown',e=>{
+  if (!e.target.closest('#searchBox,#settings-results')) hideSettingsSearch();
+});
+$('settings-dialog').addEventListener('focusin',e=>{
+  if (!e.target.closest('#searchBox,#settings-results')) hideSettingsSearch();
+});
+$('settings-dialog').addEventListener('keydown',e=>{
+  if (settingsResults.hidden) return;
+  if (e.key==='Escape') {
+    e.preventDefault();
+    e.stopPropagation();
+    settingsSearch.focus();
+    hideSettingsSearch();
+  } else if (e.target===settingsSearch && e.key==='Enter') {
+    e.preventDefault();
+    settingsResults.querySelector('button')?.click();
+  } else if (['ArrowDown','ArrowUp'].includes(e.key)) {
+    e.preventDefault();
+    const step=e.key==='ArrowDown'?1:-1;
+    const nodes=[settingsSearch,...settingsResults.children];
+    nodes[(nodes.indexOf(e.target)+step+nodes.length)%nodes.length].focus();
+  }
+});
+$('settings-dialog').addEventListener('close',()=>{settingsSearch.value='';hideSettingsSearch();});
+for (const button of document.querySelectorAll('[data-look]')) {
+  button.addEventListener('click',()=>jumpSetting(button.dataset.look));
+}
+for (const button of document.querySelectorAll('#range-presets button')) {
+  button.addEventListener('click',()=>{
+    if ($('range-from').disabled) return;
+    const today=new Date(), start=new Date(today.getFullYear(),today.getMonth(),1);
+    const previous=button.dataset.days==='previous';
+    $('range-from').value=key(previous ? new Date(today.getFullYear(),today.getMonth()-1,1)
+      : button.dataset.days==='week' ? shift(today,-6) : start);
+    $('range-to').value=key(previous ? shift(start,-1) : today);
+    state.rangePreview=null;
+    renderRange();
+  });
+}
+
+
 function showSettingsTab(tab, { focus = false } = {}) {
+  hideSettingsSearch();
   settingsTab = SETTINGS_TABS.includes(tab) ? tab : 'ai';
   for (const button of document.querySelectorAll('.settings-tabs [data-tab-target]')) {
     const on = button.dataset.tabTarget === settingsTab;
@@ -4338,9 +4555,15 @@ function showSettingsTab(tab, { focus = false } = {}) {
   for (const section of document.querySelectorAll('#settings-body > [data-settings-tab]')) {
     section.classList.toggle('off-tab', section.dataset.settingsTab !== settingsTab);
   }
+  $('settings-heading').textContent = $('settings-tab-' + settingsTab).textContent.trim();
   $('settings-body').setAttribute('aria-labelledby', `settings-tab-${settingsTab}`);
   $('settings-body').scrollTop = 0;
-  if (settingsTab === 'agents') { void refreshProjectAgents(); void refreshChatAccess(); }
+  if (settingsTab === 'agents') $('chat-access').open = false;
+  if (settingsTab === 'agents') {
+    if (!savingChatAccess) setMessage('agent-status','');
+    void refreshProjectAgents();
+    void refreshChatAccess();
+  }
   try { localStorage.setItem('calendar-settings-tab', settingsTab); } catch {}
   if (settingsTab === 'about' && !state.demo) void loadBackupSizes();
 }
@@ -4350,7 +4573,7 @@ for (const button of document.querySelectorAll('.settings-tabs [data-tab-target]
 }
 document.querySelector('.settings-tabs').addEventListener('keydown', event => {
   const at = SETTINGS_TABS.indexOf(settingsTab);
-  const next = { ArrowLeft: at - 1, ArrowRight: at + 1, Home: 0, End: SETTINGS_TABS.length - 1 }[event.key];
+  const next = { ArrowUp: at - 1, ArrowDown: at + 1, ArrowLeft: at - 1, ArrowRight: at + 1, Home: 0, End: SETTINGS_TABS.length - 1 }[event.key];
   if (next === undefined) return;
   event.preventDefault();
   showSettingsTab(SETTINGS_TABS[(next + SETTINGS_TABS.length) % SETTINGS_TABS.length], { focus: true });
@@ -4377,7 +4600,7 @@ async function refreshProjectAgents() {
     renderNoteAi();
   }
 }
-$('agent-refresh').addEventListener('click', () => void refreshProjectAgents());
+$('agent-refresh').addEventListener('click', () => { void refreshProjectAgents(); void refreshChatAccess(); });
 for (const guide of Object.values(installGuides)) {
   guide.addEventListener('click', () => void api.openAiGuide(guide.id.slice('guide-'.length))
     .catch(error => setMessage('agent-guide-status', error.message, true)));
@@ -4388,70 +4611,156 @@ $('guide-agent-video').addEventListener('click', () => void api.openAiGuide('age
 
 
 const CLIENT_NAMES = { codex: 'Codex', claude: 'Claude Code' };
-// The share-card connection above stays independent. Only Apply writes a grant.
-let chatAccess, savingChatAccess = false, chatAccessLoad = 0;
-function showChatScope() {
-  const level = $('chat-access-level').value;
-  const edit = level === 'edit';
-  $('chat-access-scope').textContent = level === 'off'
-    ? '추가 검색과 편집을 끕니다. 위 연결을 쓰면 쪽지는 직접 공유한 원문과 선택한 첨부만 볼 수 있습니다.'
-    : 'AI가 수집된 쪽지 전체에서 원문·첨부와 업무 메모를 찾아 읽을 수 있습니다. 내용이 AI 서비스에 전달될 수 있습니다.' +
-      (edit ? ' 캘린더가 열려 있으면 업무·완료 상태와 수업도 바꿀 수 있습니다.' : ' 이 연결은 읽기 전용입니다.');
-  $('chat-access-send-row').hidden = $('chat-access-warning').hidden = !edit || !chatAccess.brity;
-  $('chat-access-send').disabled = savingChatAccess || !chatAccess.powerShell;
-  if (!edit) $('chat-access-send').checked = false;
-  $('chat-access-warning').textContent = !chatAccess.powerShell
-    ? '브리티 작성과 발송은 PowerShell 7 설치 후 캘린더를 다시 열어야 쓸 수 있습니다.'
-    : $('chat-access-send').checked
-      ? 'AI 앱이 발송할 수 있습니다. 채팅에서 받는 분·본문·첨부를 보고 보낼 때만 승인하세요. 승인 여부는 AI 앱이 판단합니다.'
-      : 'AI는 작성창까지만 열고, 보내기는 선생님이 브리티에서 누릅니다.';
-}
-function loadChatChoice() {
-  const client = $('chat-access-client').value;
-  const level = chatAccess.levels[client];
-  $('chat-access-level').value = level === 'send' ? 'edit' : level === 'error' ? 'off' : level;
-  $('chat-access-send').checked = level === 'send' && chatAccess.powerShell;
-  showChatScope();
-  const label = { off: '추가 연결 꺼짐', read: '검색 허용', edit: '검색과 편집 허용', send: '검색·편집·발송 허용',
-    error: '저장한 연결을 열지 못했습니다. 범위를 선택해 다시 적용하세요.' };
-  setMessage('chat-access-status', CLIENT_NAMES[client] + ' · ' + label[level], level === 'error');
-}
-async function refreshChatAccess() {
-  if (state.demo || savingChatAccess) return;
-  const version = ++chatAccessLoad;
-  try {
-    const info = await api.chatAccess();
-    if (!info || version !== chatAccessLoad || savingChatAccess) return;
-    chatAccess = info;
-    $('chat-access').hidden = false;
-    loadChatChoice();
-  } catch (error) { setMessage('mcp-connect-apps-status', error.message, true); }
-}
-$('chat-access-client').addEventListener('change', loadChatChoice);
-$('chat-access-level').addEventListener('change', showChatScope);
-$('chat-access-send').addEventListener('change', showChatScope);
-$('chat-access-apply').addEventListener('click', async () => {
-  if (!chatAccess || savingChatAccess) return;
-  const client = $('chat-access-client').value, level = $('chat-access-level').value;
-  const send = level === 'edit' && chatAccess.brity && chatAccess.powerShell && $('chat-access-send').checked;
-  savingChatAccess = true;
-  const controls = $('chat-access').querySelectorAll('select,button,input');
-  for (const field of controls) field.disabled = true;
-  setMessage('chat-access-status', '연결을 변경하고 있습니다.');
-  try {
-    const result = await api.applyChatAccess(client, level, send);
-    chatAccess.levels = result.status;
-    loadChatChoice();
-    setMessage('chat-access-status', CLIENT_NAMES[client] + (level === 'off'
-      ? result.removed ? ' 추가 연결을 껐습니다.' : ' 접근 권한을 거뒀습니다. AI 앱에 등록 이름이 남아 있을 수 있습니다.'
-      : '에 적용했습니다. AI 앱을 다시 열고 새 채팅에서 사용하세요.'));
-  } catch (error) { setMessage('chat-access-status', error.message, true); }
-  finally {
-    savingChatAccess = false;
-    for (const field of controls) field.disabled = false;
-    showChatScope();
+const accessLevels = ['off','read','edit','send'];
+let agentClient = 'codex', clientStates = null, chatAccess = null;
+let savingChatAccess = false, chatAccessLoad = 0;
+
+function renderAgentChoice() {
+  for (const name of Object.keys(CLIENT_NAMES)) {
+    const status = clientStates?.[name];
+    $('agent-pick-' + name).setAttribute('aria-pressed', String(name === agentClient));
+    $('agent-pick-' + name).disabled = savingChatAccess;
+    const direct = $('agent-direct-' + name);
+    direct.disabled = !clientStates || savingChatAccess || state.demo || (status === 'connected' && !chatAccess);
+    direct.classList.toggle('primary', status !== 'connected');
+    direct.textContent = status === 'connected' ? '연결 끊기' : !clientStates || status === 'failed' ? '다시 확인'
+      : !status ? '설치 안내' : status === 'different' ? '다시 연결' : '연결하기';
+    direct.setAttribute('aria-label', CLIENT_NAMES[name] + ' ' + direct.textContent);
+    $('agent-state-' + name).textContent = state.demo ? '체험 모드' : !clientStates ? '확인 중…' :
+      ({connected:'연결됨', missing:'설치됨', different:'다른 연결', failed:'확인 실패'})[status] || '연결 도구 없음';
   }
+  const status = clientStates?.[agentClient];
+  const linked = status === 'connected';
+  const level = chatAccess?.levels[agentClient];
+  const rank = accessLevels.indexOf(level);
+  const label = CLIENT_NAMES[agentClient];
+  const button = $('agent-link');
+  button.disabled = !clientStates || savingChatAccess || state.demo || (linked && !chatAccess);
+  button.classList.toggle('primary', !linked);
+  button.textContent = linked ? '연결 끊기' : !clientStates || status === 'failed' ? '다시 확인' :
+    !status ? '설치 안내' : status === 'different' ? '다시 연결' : '연결하기';
+  $('agent-action-hint').textContent = state.demo ? '실제 캘린더에서 연결할 수 있습니다.' : !clientStates ? '연결 상태를 확인하고 있어요.' :
+    linked ? '새 채팅에서 캘린더를 불러 보세요.' : status === 'different' ? '다른 설치의 연결이 있습니다.' :
+    status === 'failed' ? '연결 상태를 확인하지 못했습니다.' :
+    !status ? '설치 또는 로그인 후 다시 찾아 주세요.' : label + '에 캘린더를 연결하세요.';
+  $('chat-access').hidden = !chatAccess;
+  $('chat-access-heading').textContent = label + ' 권한 관리' + (rank > 0 ? ' · ' + ['','검색','검색과 편집','검색과 편집 및 발송'][rank] : '');
+  if (!chatAccess) return;
+  $('chat-access-scope').textContent = label + '의 모든 프로젝트에 적용됩니다.';
+  $('basic').textContent = linked ? '사용 중' : '연결 후 사용';
+  $('chat-access-send-row').hidden = !chatAccess.brity;
+  for (const [i, name] of accessLevels.entries()) {
+    if (!i) continue;
+    const input = $('chat-access-' + name);
+    input.checked = rank >= i;
+    // 기존에 별도로 부여한 권한은 기본 연결이나 CLI가 없어도 회수할 수 있다.
+    input.disabled = savingChatAccess || (!input.checked && (!status || status === 'failed' ||
+      (name === 'send' && (!chatAccess.brity || !chatAccess.powerShell))));
+  }
+  const warning = [];
+  if (rank > 0) warning.push('검색한 원문·첨부·메모가 AI 서비스에 전달될 수 있습니다.');
+  if (chatAccess.brity && !chatAccess.powerShell) warning.push('쪽지 작성·발송은 PowerShell 7 설치 후 앱을 다시 여세요.');
+  else if (rank === 3) warning.push('발송 전 받는 분·본문·첨부를 채팅에서 확인하세요. 승인 여부는 AI 앱이 판단합니다.');
+  else if (rank === 2 && chatAccess.brity) warning.push('작성창까지 열고, 보내기는 브리티에서 직접 누릅니다.');
+  $('chat-access-warning').textContent = warning.join(' ');
+  $('chat-access-warning').hidden = !warning.length;
+  $('chat-revoke').hidden = level !== 'error' && !(rank > 0 && (!status || status === 'failed'));
+  $('chat-revoke').disabled = savingChatAccess;
+  setMessage('chat-access-status', level === 'error' ? '저장한 연결을 읽지 못했습니다. 권한을 해제하거나 다시 설정해 주세요.' : '', true);
+}
+
+async function refreshChatAccess() {
+  if (state.demo) { renderAgentChoice(); return; }
+  if (savingChatAccess) return;
+  const version = ++chatAccessLoad;
+  const [access, clients] = await Promise.allSettled([api.chatAccess(),api.mcpClientsStatus()]);
+  if (version !== chatAccessLoad || savingChatAccess) return;
+  chatAccess = access.value || null;
+  clientStates = clients.value || {codex:'failed',claude:'failed'};
+  renderAgentChoice();
+  if (access.status === 'rejected') setMessage('agent-status', access.reason.message, true);
+}
+for (const name of Object.keys(CLIENT_NAMES)) {
+  $('agent-direct-' + name).addEventListener('click', () => {
+    agentClient = name;
+    renderAgentChoice();
+    $('agent-link').click();
+  });
+  $('agent-pick-' + name).addEventListener('click', () => {
+    $('chat-access').open = clientStates?.[name] === 'connected';
+    agentClient = name;
+    setMessage('agent-status','');
+    renderAgentChoice();
+  });
+}
+
+async function runAgentChange(change) {
+  if (savingChatAccess) return;
+  savingChatAccess = true;
+  ++chatAccessLoad;
+  $('mcp-connect-apps').disabled = true;
+  renderAgentChoice();
+  setMessage('agent-status','연결을 변경하고 있습니다.');
+  try {
+    setMessage('agent-status', await change());
+  } catch (error) {
+    setMessage('agent-status',error.message,true);
+  } finally {
+    savingChatAccess = false;
+    $('mcp-connect-apps').disabled = false;
+    renderAgentChoice();
+    void refreshChatAccess();
+  }
+}
+$('agent-link').addEventListener('click', async () => {
+  const client = agentClient, status = clientStates?.[client], label = CLIENT_NAMES[client];
+  if (!status) {
+    $('project-help').open = true;
+    setMessage('agent-status','아래 설치 상태를 확인하고 설치 후 ‘설치된 앱 다시 찾기’를 눌러 주세요.');
+    $('agent-' + client + '-status').scrollIntoView({block:'nearest'});
+    return;
+  }
+  if (status === 'failed') { clientStates = null; renderAgentChoice(); return refreshChatAccess(); }
+  if (status === 'connected') {
+    if (!window.confirm(label + '의 캘린더 연결과 추가 검색·편집·발송 권한을 모두 해제할까요?')) return;
+    return runAgentChange(async () => {
+      const result = await api.applyChatAccess(client,'off',false);
+      chatAccess.levels = result.status;
+      const removed = await api.mcpClientDisconnect(client);
+      if (removed) clientStates[client] = 'missing';
+      return removed ? label + ' 연결을 끊었습니다. 열려 있는 AI 앱은 다시 열어 주세요.' : '추가 권한은 해제했습니다. 기본 연결은 다시 확인해 주세요.';
+    });
+  }
+  if (status === 'different' && !window.confirm(label + '의 기존 캘린더 연결을 이 설치로 교체할까요?')) return;
+  return runAgentChange(async () => {
+    const result = await api.mcpClientsConnect(client);
+    const message = describeConnect(result);
+    if (!message.error) clientStates[client] = 'connected';
+    if (message.error) throw new Error(message.text);
+    return message.text;
+  });
 });
+
+function changeChatAccess(next) {
+  if (!chatAccess || savingChatAccess) return;
+  const client = agentClient, previous = accessLevels.indexOf(chatAccess.levels[client]);
+  renderAgentChoice();
+  if (next > previous && next > 0) {
+    const rights = ['','검색','검색과 업무·수업 편집','검색·편집과 브리티 쪽지 발송'][next];
+    const detail = next === 3 ? ' 내 계정으로 실제 발송할 수 있습니다. 발송 승인 여부는 AI 앱이 판단합니다.' : '';
+    if (!window.confirm(CLIENT_NAMES[client]+'의 모든 프로젝트에 '+rights+' 권한을 허용할까요? 쪽지 원문·첨부·메모가 AI 서비스에 전달될 수 있습니다.'+detail)) return;
+  }
+  void runAgentChange(async () => {
+    const result = await api.applyChatAccess(client,accessLevels[Math.min(next,2)],next===3);
+    chatAccess.levels = result.status;
+    return next === 0 ? '추가 권한을 해제했습니다.' : '권한을 변경했습니다. AI 앱을 다시 열고 새 채팅에서 사용하세요.';
+  });
+}
+for (const [i,name] of accessLevels.entries()) {
+  if (i) $('chat-access-'+name).addEventListener('change', e => changeChatAccess(e.target.checked ? i : i-1));
+}
+$('chat-revoke').addEventListener('click',()=>changeChatAccess(0));
+
 
 const MCP_BAR_KEY = 'calendar-mcp-connect-later';
 function describeConnect(result) {
@@ -4468,6 +4777,10 @@ function describeConnect(result) {
   return { text: parts.join(' · ') + (changed ? '. 새 채팅에서 “' + state.messenger.calendarName + '”라고 부르세요(열려 있던 앱은 다시 켜야 할 수 있음).' : '.'), error: failed };
 }
 async function connectApps(button, statusId) {
+  if (savingChatAccess) return false;
+  ++chatAccessLoad;
+  savingChatAccess = true;
+  renderAgentChoice();
   button.disabled = true;
   setMessage(statusId, '연결하는 중입니다. 몇 초 걸립니다.');
   try {
@@ -4475,7 +4788,7 @@ async function connectApps(button, statusId) {
     setMessage(statusId, shown.text, shown.error);
     return !shown.error;
   } catch (error) { setMessage(statusId, error.message, true); return false; }
-  finally { button.disabled = false; }
+  finally { button.disabled = false; savingChatAccess = false; renderAgentChoice(); void refreshChatAccess(); }
 }
 $('mcp-connect-apps').addEventListener('click', () => void connectApps($('mcp-connect-apps'), 'mcp-connect-apps-status'));
 $('mcp-connect-bar-go').addEventListener('click', async () => {
@@ -4527,6 +4840,7 @@ function openSettings(tab) {
   showSettingsTab(typeof tab === 'string' ? tab : notConnected ? 'ai' : settingsTab);
   setMessage('ai-status', '');
   // 아직 연결 전이면 권장 방식(서룡 판은 팩트챗, 다른 판은 개인 OpenAI API)을 먼저 고른다.
+  editingProvider = false;
   const offered = fillAiChoices();
   const provider = state.snapshot.aiProvider;
   $('ai-provider').value = !provider || provider === 'none' ? (offered ? 'factchat' : 'openai') : provider;
@@ -4536,6 +4850,7 @@ function openSettings(tab) {
   $('profile-workplace').value = profile.workplace === '교육청' ? '교육청' : '학교';
   $('profile-school-level').value = ['중학교', '고등학교'].includes(profile.schoolLevel) ? profile.schoolLevel : '초등';
   fillProfileRoles(profile.role ?? (profile.homeroomTeacher === true ? '담임' : ''));
+  refreshProfileChoices.forEach(refresh => refresh());
   $('profile-grade').value = profile.grade ?? '';
   $('profile-classroom').value = profile.classroom ?? '';
   $('profile-subjects').value = (profile.subjects || []).join(', ');
@@ -4568,6 +4883,8 @@ function openSettings(tab) {
   renderGoogle();
   renderAiSettings();
   $('settings-dialog').showModal();
+  $('settings-body').scrollTop = 0;
+  $('settings-tab-' + settingsTab).focus({preventScroll:true});
 }
 
 // 의견 보내기: 머리줄 단추를 누르면 바로 아래 작은 칸. 닫아도 쓴 글은 남고, 보내면 비운다.
@@ -4700,7 +5017,7 @@ $('update-close').addEventListener('click', () => { state.updateClosedAt = (stat
 $('shortcut-create').addEventListener('click', async () => {
   try {
     await api.createShortcut();
-    $('shortcut-status').textContent = `바탕 화면에 "${state.messenger.appName}" 바로 가기를 만들었습니다.`;
+    $('shortcut-status').textContent = `바탕 화면에 "${state.messenger.editionName}" 바로 가기를 만들었습니다.`;
   } catch (error) {
     $('shortcut-status').textContent = error.message;
   }
@@ -4850,6 +5167,7 @@ function renderRange() {
   // 몇 건인지 보지 않아도 바로 불러올 수 있다. 세어 보았는데 새로 받을 쪽지가 없을 때만 막는다.
   $('range-import').disabled = !available || busy || (!!state.rangePreview && !state.rangePreview.fresh);
   $('range-from').disabled = $('range-to').disabled = !available || busy;
+  for (const button of $('range-presets').children) button.disabled = !available || busy;
   $('range-stop').hidden = !running;
   $('range-stop').disabled = !!snap.rangeImport?.stopping;
 
@@ -5014,21 +5332,24 @@ function backupSizeText(bytes) {
 }
 
 function showBackupTotal() {
+  $('backup-toggle-files').textContent = $('backup-note-files').checked && $('backup-lesson-files').checked && $('backup-result-files').checked ? '모두 제외' : '모두 포함';
   if (!backupSizes) return;
   const selected = ($('backup-note-files').checked ? backupSizes.noteBytes : 0) +
-    ($('backup-lesson-files').checked ? backupSizes.lessonBytes : 0);
+    ($('backup-lesson-files').checked ? backupSizes.lessonBytes : 0) +
+    ($('backup-result-files').checked ? backupSizes.resultBytes || 0 : 0);
   $('backup-size-total').textContent = '선택한 파일 합계(압축 전) ' + backupSizeText(selected) + ' · 업무·쪽지 본문 등 기본 자료는 별도로 포함됩니다.';
 }
 
 async function loadBackupSizes() {
   if (pendingBackupSizes) return;
   backupSizes = null;
-  $('backup-note-size').textContent = $('backup-lesson-size').textContent = '';
+  $('backup-note-size').textContent = $('backup-lesson-size').textContent = $('backup-result-size').textContent = '';
   $('backup-size-total').textContent = '파일 용량을 확인하고 있습니다.';
   try {
     pendingBackupSizes = api.backupSizes();
     backupSizes = await pendingBackupSizes;
     $('backup-note-size').textContent = backupSizeText(backupSizes.noteBytes);
+    $('backup-result-size').textContent = backupSizeText(backupSizes.resultBytes || 0);
     $('backup-lesson-size').textContent = backupSizeText(backupSizes.lessonBytes);
     showBackupTotal();
   } catch (error) {
@@ -5036,14 +5357,17 @@ async function loadBackupSizes() {
   } finally { pendingBackupSizes = null; }
 }
 
+$('backup-result-files').addEventListener('change', showBackupTotal);
 $('backup-note-files').addEventListener('change', showBackupTotal);
 $('backup-lesson-files').addEventListener('change', showBackupTotal);
 
 function renderBackup() {
   const busy = !!state.backingUp;
   $('backup-settings').hidden = !!state.demo;
+  $('backup-toggle-files').disabled = busy;
   $('backup-create').disabled = busy;
   $('backup-restore').disabled = busy;
+  $('reconnect-folder').disabled = busy;
   $('rules-update').hidden = !state.snapshot.rulesUpdate?.pending;
   $('shortcut-row').hidden = !state.snapshot.shortcutAvailable;
   $('login-start-row').hidden = !state.snapshot.loginStart?.available;
@@ -5064,12 +5388,38 @@ async function backupAction(run) {
   }
 }
 
+$('reconnect-folder').addEventListener('click', () => void backupAction(async () => {
+  if (state.dirty) throw new Error('자세히에서 저장하지 않은 변경을 먼저 저장해 주세요.');
+  setMessage('backup-status', '고른 폴더에서 연결이 끊긴 수업 자료와 쪽지 첨부를 찾습니다.');
+  const result = await api.reconnectFolder();
+  if (result.canceled) { setMessage('backup-status', ''); return; }
+  sync(result.snapshot);
+  const { connected, ambiguous, unmatched } = result;
+  const info = ['다시 연결한 자료 ' + connected + '개'];
+  if (ambiguous) info.push('같은 사본을 구분하기 어려운 자료 ' + ambiguous + '개');
+  if (unmatched) info.push('내용이 일치하는지 확인할 수 없는 자료 ' + unmatched + '개');
+  if (ambiguous || unmatched) info.push('남은 자료는 해당 수업이나 쪽지에서 파일을 직접 골라 주세요.');
+  setMessage('backup-status', info.join(' · '));
+  void loadBackupSizes();
+}));
+
+function missingBackupFiles(result) {
+  const items = [];
+  if (result.missingLessons) items.push('수업 자료 ' + result.missingLessons + '개');
+  for (const [label, names] of [['쪽지 첨부', result.missingAttachments], ['업무 결과', result.missingResults]]) {
+    if (names?.length) items.push(label + ' ' + names.length + '개 (' + names.join(', ') + ')');
+  }
+  return items.length ? ' · 찾지 못해 빠진 파일 ' + items.join(' · ') : '';
+}
+
+
 $('backup-create').addEventListener('click', () => void backupAction(async () => {
   setMessage('backup-status', '백업을 만들고 있습니다.');
   const result = await api.createBackup({
-    noteFiles: $('backup-note-files').checked, lessonFiles: $('backup-lesson-files').checked
+    noteFiles: $('backup-note-files').checked, lessonFiles: $('backup-lesson-files').checked,
+    resultFiles: $('backup-result-files').checked
   });
-  setMessage('backup-status', result.saved ? `백업을 저장했습니다. 업무 ${result.tasks}건, 쪽지 ${result.notes}건 · ${result.file}${result.missingLessons ? ' · 찾지 못해 제외한 수업 자료 ' + result.missingLessons + '건' : ''}` : '');
+  setMessage('backup-status', result.saved ? '백업 저장 및 검사 완료 · 업무 ' + result.tasks + '건, 쪽지 ' + result.notes + '건 · ' + result.file + missingBackupFiles(result) : '');
 }));
 $('backup-restore').addEventListener('click', () => void backupAction(async () => {
   if (state.dirty) throw new Error('자세히에서 저장하지 않은 변경을 먼저 저장해 주세요.');
@@ -5080,7 +5430,7 @@ $('backup-restore').addEventListener('click', () => void backupAction(async () =
   if (state.selected || state.selectedChat) closeDetail();
   sync(result.snapshot);
   void loadBackupSizes();
-  setMessage('backup-status', `되돌렸습니다. 되돌리기 전 자료는 ${result.safety}에 있습니다.${result.aiReset ? ' AI 연결이 꺼졌으니 위에서 다시 연결해 주세요.' : ''}`);
+  setMessage('backup-status', `되돌렸습니다. 되돌리기 전 자료는 ${result.safety}에 있습니다.${result.aiReset ? ' AI 연결이 꺼졌으니 위에서 다시 연결해 주세요.' : ''}` + missingBackupFiles(result));
 }));
 async function resolveRules(choice) {
   try {
@@ -5493,7 +5843,7 @@ async function saveDetail(type = state.editType) {
     if (id !== state.selected) return;
     state.dirty = false;
     const first = dates?.[0]?.date;
-    if (first && !dates.some(entry => entry.date.slice(0, 7) === key(monthOf(state.month)).slice(0, 7))) {
+    if (onMonthCalendar({ type }) && first && !dates.some(entry => entry.date.slice(0, 7) === key(monthOf(state.month)).slice(0, 7))) {
       state.month = fromKey(first);
       state.dayKey = first;
       redraw();
@@ -5524,7 +5874,7 @@ async function refine() {
     const result = await api.refine(id);
     if (id !== state.selected) return;
     if (result.status === 'done') {
-      const first = result.task.type !== '없음' && result.task.dates?.[0]?.date;
+      const first = onMonthCalendar(result.task) && result.task.dates?.[0]?.date;
       if (first) {
         state.month = fromKey(first);
         state.dayKey = first;
@@ -5575,6 +5925,11 @@ $('create-form').addEventListener('submit', async event => {
       skipSchoolOff: !$('create-skip-off-field').hidden && $('create-skip-off').checked
     });
     $('create-dialog').close();
+    if (task.type === '알아 둘 것') {
+      showView('reference');
+      notice('확인할 것에 추가했습니다.');
+      return;
+    }
     state.month = fromKey(task.dates[0].date);
     state.dayKey = task.dates[0].date;
     renderMonth();
@@ -5622,12 +5977,13 @@ $('ai-connect').addEventListener('click', async () => {
       if (provider !== 'claude' || !String(error.message).startsWith('Claude Code에 로그인')) throw error;
       setMessage('ai-status', '로그인 창을 열었습니다. 브라우저가 열리면 Claude 구독 계정으로 로그인하고 승인을 누르세요. 끝나면 창이 저절로 닫히고 바로 다시 시험합니다.');
       const login = await api.claudeLogin();
-      if (!login?.loggedIn) throw new Error('Claude 로그인이 확인되지 않았습니다. 로그인을 마친 뒤 ‘연결 시험 및 저장’을 다시 눌러 주세요.');
+      if (!login?.loggedIn) throw new Error('Claude 로그인이 확인되지 않았습니다. 로그인을 마친 뒤 ‘연결 확인 후 저장’을 다시 눌러 주세요.');
       setMessage('ai-status', '로그인을 확인하고 있습니다.');
       sync(await api.connectAi(provider, ''));
     }
     $('ai-key').value = '';
     state.aiCheckFailed = null;
+    editingProvider = false;
     renderAiConnected();
     const backlog = state.snapshot.backlogPending || 0;
     setMessage('ai-status', provider === 'none' ? 'AI 연결을 껐습니다.'
@@ -5667,8 +6023,8 @@ async function prepareClaude() {
     setMessage('ai-status', '로그인 창을 열었습니다. 브라우저가 열리면 Claude 구독 계정으로 로그인하고 승인을 누르세요. 끝나면 창이 저절로 닫히고 바로 다시 시험합니다.');
     const login = await api.claudeLogin();
     if (!login?.loggedIn) {
-      throw new Error(login?.closed ? 'Claude 로그인이 확인되지 않았습니다. 로그인을 마친 뒤 ‘연결 시험 및 저장’을 다시 눌러 주세요.'
-        : '로그인 창이 닫히지 않았습니다. 로그인을 마친 뒤 ‘연결 시험 및 저장’을 다시 눌러 주세요.');
+      throw new Error(login?.closed ? 'Claude 로그인이 확인되지 않았습니다. 로그인을 마친 뒤 ‘연결 확인 후 저장’을 다시 눌러 주세요.'
+        : '로그인 창이 닫히지 않았습니다. 로그인을 마친 뒤 ‘연결 확인 후 저장’을 다시 눌러 주세요.');
     }
   }
   setMessage('ai-status', '가짜 쪽지로 연결을 시험하고 있습니다.');
@@ -5695,8 +6051,8 @@ async function prepareCodex() {
     setMessage('ai-status', '로그인 창을 열었습니다. 브라우저가 열리면 ChatGPT 계정으로 로그인하고 허용을 누르세요. 끝나면 창이 저절로 닫히고 바로 다시 시험합니다.');
     const login = await api.codexLogin();
     if (!login?.loggedIn) {
-      throw new Error(login?.closed ? 'ChatGPT 로그인이 확인되지 않았습니다. 로그인을 마친 뒤 ‘연결 시험 및 저장’을 다시 눌러 주세요.'
-        : '로그인 창이 닫히지 않았습니다. 로그인을 마친 뒤 ‘연결 시험 및 저장’을 다시 눌러 주세요.');
+      throw new Error(login?.closed ? 'ChatGPT 로그인이 확인되지 않았습니다. 로그인을 마친 뒤 ‘연결 확인 후 저장’을 다시 눌러 주세요.'
+        : '로그인 창이 닫히지 않았습니다. 로그인을 마친 뒤 ‘연결 확인 후 저장’을 다시 눌러 주세요.');
     }
   }
   setMessage('ai-status', '가짜 쪽지로 연결을 시험하고 있습니다.');
@@ -6270,7 +6626,7 @@ function renderNoteAi() {
     const missing = projectSession.installed === false;
     $('project-start').disabled = busy || loading || !folder || missing;
     $('project-agent-guide').hidden = !missing;
-    setMessage('project-missing-agent', missing ? workAgents[agent] + ' 실행 앱을 찾지 못했습니다. 설치한 뒤 ‘에이전트 설정 열기’를 눌러 다시 찾아보세요.' : '');
+    setMessage('project-missing-agent', missing ? workAgents[agent] + ' 실행 앱을 찾지 못했습니다. 설치한 뒤 ‘AI 채팅 설정 열기’를 눌러 다시 찾아보세요.' : '');
     $('project-start-open').disabled = busy || state.dirty || state.saving;
   }
   if (currentNoteAi(noteAi)) {
@@ -6792,7 +7148,8 @@ function fitPanes(viewWidth, narrow) {
   const detailMin = 320;
   const divider = 8;
   const listMax = () => Math.min(480, viewWidth - 410 - divider);
-  const list = clamp(paneWidths.list ?? 240, listMin, listMax());
+  const defaultList = clamp(viewWidth / 6, 240, 320);
+  const list = clamp(paneWidths.list ?? defaultList, listMin, listMax());
   // 자세히는 달력 위에 덮는다. 기본 폭은 달력의 주말 두 칸(+오른쪽 여백), 넓혀도 달력의 절반까지만.
   const calendarWidth = viewWidth - list - divider;
   const weekend = (calendarWidth - 36) * 2 / 7 + 18;

@@ -15,6 +15,7 @@ function fakeGoogle() {
   const fetchImpl = async (url, init = {}) => {
     const method = init.method || 'GET';
     db.calls.push(method);
+    if (url.includes('/calendar/v3/') && method !== 'GET') (db.writes ??= []).push([method,url]);
     if (url.includes('oauth2.googleapis.com/token')) return reply(200, { access_token: 'a', expires_in: 3600 });
     const parts = new URL(url).pathname.replace('/calendar/v3/', '').split('/').map(decodeURIComponent);
     const body = init.body && JSON.parse(init.body);
@@ -715,4 +716,152 @@ test('새 재안내는 앱과 같은 기준으로 대표만 등록하고 다른 
   await sync.push();await sync.push();
   assert.equal(google.live().length,4);
   assert.equal(sync.view().conflicts.length,0);
+});
+
+async function restorePC(t, previous) {
+  const ctx = setup([],true);
+  const {box,dir,sync} = ctx;
+  t.after(() => {
+    clearTimeout(sync.timer);
+    fs.rmSync(dir,{recursive:true,force:true});
+  });
+  box.defaultInbox = path.join(dir,'inbox');
+  box.ruleSeed = path.join(dir,'rules.md');
+  fs.writeFileSync(box.ruleSeed,'# 가상 기준');
+  await box.init();
+  if (previous) {
+    sync.fetch = previous.google.fetchImpl;
+    sync.state.connected = false;
+    sync.state.since = '2027-01-01';
+  }
+  return ctx;
+}
+
+test('새 PC에 복원하고 같은 계정을 연결하면 과거 업무와 동명 일정, 백업 이후 일정을 각각 한 번만 유지한다',async t=>{
+  const pc = await restorePC(t);
+  const {box,sync,google}=pc;
+  const first=await box.create({title:'가상 회의',due:'2026-12-24',memo:'원본 메모'});
+  await box.create({title:'가상 회의',due:'2026-12-24'});
+  await sync.push();
+  const {buffer}=await box.createBackup();
+  await box.create({title:'나중에 추가',due:'2027-01-05'});
+  await sync.push();
+  const other=await restorePC(t,pc);
+  await other.box.restoreBackup(buffer);
+  other.sync.state.connected=true;
+  google.db.writes=[];
+  await other.sync.push();
+  await other.sync.push();
+  assert.equal(other.box.tasks.length,3);
+  assert.equal(other.box.tasks.find(task=>task.id===first.id).memo,'원본 메모');
+  assert.equal(google.live().length,3);
+  assert.deepEqual(google.db.writes,[]);
+});
+
+test('연결 이력이 있는 PC에서 과거 백업을 복원해도 백업 이후 일정을 삭제하지 않는다',async t=>{
+  const {box,sync,google}=await restorePC(t);
+  await box.create({title:'기존 일정',due:'2026-12-24'});
+  await sync.push();
+  const {buffer}=await box.createBackup();
+  await box.create({title:'나중에 추가',due:'2026-12-26'});
+  await sync.push();
+  google.db.writes=[];
+  await box.restoreBackup(buffer);
+  await sync.push();
+  await sync.push();
+  assert.equal(google.live().length,2);
+  assert.equal(box.tasks.length,2);
+  assert.deepEqual(google.db.writes,[]);
+});
+
+test('구글에서 직접 만든 일정은 새 PC에서 원래 업무에 연결하고 휴대폰 수정과 메모를 보존한다',async t=>{
+  const pc=await restorePC(t);
+  await pc.sync.push();
+  const cal=pc.google.db.calendars[pc.sync.state.calendars.work];
+  cal.events.phone={id:'phone',summary:'연수',etag:'1',start:{date:'2027-01-03'},end:{date:'2027-01-04'}};
+  await pc.sync.push();
+  await pc.box.commit(pc.box.tasks.map(task=>({...task,memo:'이전 PC 메모'})));
+  const {buffer}=await pc.box.createBackup();
+  Object.assign(cal.events.phone,{summary:'연수 변경',etag:'2'});
+  const other=await restorePC(t,pc);
+  await other.box.restoreBackup(buffer);
+  other.sync.state.connected=true;
+  pc.google.db.writes=[];
+  await other.sync.push();
+  await other.sync.push();
+  assert.equal(other.box.tasks.length,1);
+  assert.equal(other.box.tasks[0].memo,'이전 PC 메모');
+  assert.equal(other.sync.view().conflicts.length,1);
+  assert.equal(cal.events.phone.summary,'연수 변경');
+  assert.deepEqual(pc.google.db.writes,[]);
+});
+
+test('연결을 끊고 복원한 뒤 재시작해도 이전 삭제 판단을 재사용하지 않는다',async t=>{
+  const {sync,box,google,dir}=await restorePC(t);
+  await box.create({title:'기존 일정',due:'2026-12-24'});
+  await sync.push();
+  const {buffer}=await box.createBackup();
+  await box.create({title:'복원 전 일정',due:'2026-12-25'});
+  await sync.push();
+  await sync.disconnect();
+  await assert.rejects(box.restoreBackup(Buffer.from('bad zip')));
+  assert.equal(Object.keys(sync.state.events).length,2);
+  await box.restoreBackup(buffer);
+  const state=JSON.parse(fs.readFileSync(path.join(dir,'google-calendar.json'),'utf8'));
+  assert.deepEqual(state.tokens,{});
+  sync.state={...state,connected:true,token:sync.protect(JSON.stringify({refresh_token:'r'}))};
+  google.db.writes=[];
+  await sync.push();
+  await sync.push();
+  assert.equal(google.live().length,2);
+  assert.equal(box.tasks.length,2);
+  assert.deepEqual(google.db.writes,[]);
+});
+
+test('복원 중 동기화가 겹치거나 전체 목록 읽기가 실패해도 구글 일정에 쓰지 않는다',async t=>{
+  const {sync,box,google}=await restorePC(t);
+  await box.create({title:'기존 일정',due:'2026-12-24'});
+  await sync.push();
+  const {buffer}=await box.createBackup({noteFiles:false});
+  await box.create({title:'나중 일정',due:'2026-12-27'});
+  await sync.push();
+  google.db.writes=[];
+  const running=sync.sync();
+  await box.restoreBackup(buffer,async()=>{
+    assert.equal(sync.running,null);
+    assert.equal(sync.restoring,true);
+    await sync.sync();
+    assert.equal(sync.running,null);
+    return true;
+  });
+  await running;
+  google.db.page=google.db.failPage=true;
+  await assert.rejects(sync.push(),{status:403});
+  assert.equal(box.tasks.length,1);
+  google.db.failPage=false;
+  await sync.push();
+  assert.equal(box.tasks.length,2);
+  assert.equal(google.live().length,2);
+  assert.deepEqual(google.db.writes,[]);
+  await box.remove(box.tasks[0].id);
+  await sync.push();
+  assert.equal(google.live().length,1,'복원 후 사용자가 직접 삭제하면 정상 반영');
+});
+
+test('새 PC에서 일정에 앱 표시가 없어도 구글 일정 ID로 복원한 업무와 연결한다',async t=>{
+  const pc=await restorePC(t);
+  await pc.box.create({title:'기존 일정',due:'2027-01-24'});
+  await pc.sync.push();
+  const {buffer}=await pc.box.createBackup();
+  const cal=pc.google.db.calendars[pc.sync.state.calendars.work];
+  delete Object.values(cal.events)[0].extendedProperties;
+  const other=await restorePC(t,pc);
+  await other.box.restoreBackup(buffer);
+  other.sync.state.connected=true;
+  pc.google.db.writes=[];
+  await other.sync.push();
+  await other.sync.push();
+  assert.equal(other.box.tasks.length,1);
+  assert.equal(pc.google.live().length,1);
+  assert.equal(pc.google.db.writes.filter(([method])=>method==='POST'||method==='DELETE').length,0);
 });

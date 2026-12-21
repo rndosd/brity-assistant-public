@@ -1,0 +1,356 @@
+/* 설정에서만 스킨별 강조색과 선택 상태를 사용한다. */
+#settings-dialog { --accent:#087465; --button-ink:#fff; --pale:color-mix(in srgb,var(--accent) 9%,var(--sheet)); --quiet:color-mix(in srgb,var(--ink) 5%,var(--sheet)); }
+:root[data-skin=diary] #settings-dialog { --accent:#88482f; }
+:root[data-skin=cute] #settings-dialog { --accent:#a24464; }
+:root[data-skin=woodland] #settings-dialog { --accent:#396239; }
+:root[data-skin=evening] #settings-dialog { --accent:#a4dafa; --button-ink:#132537; }
+:root[data-skin=contrast] #settings-dialog { --accent:#000; }
+:root[data-skin=brutal] #settings-dialog { --accent:#1834ad; }
+:root[data-skin=retro] #settings-dialog { --accent:#003984; }
+:root[data-skin=news] #settings-dialog { --accent:#653726; }
+:root[data-skin=nacre] #settings-dialog { --accent:#9de3cd; --button-ink:#162e2d; }
+:root[data-skin=linen] #settings-dialog { --accent:#924229; }
+:root[data-skin=glass] #settings-dialog { --accent:#265e67; }
+:root[data-skin=chalk] #settings-dialog { --accent:#286049; }
+
+
+@scope (#settings-dialog) {
+:scope#settings-dialog{color:var(--ink);letter-spacing:-.32px;font:14px/1.55 var(--body-font,var(--reading));word-break:keep-all;overflow-wrap:anywhere}
+
+
+#searchBox{display:flex;align-items:center;gap:8px;background:var(--quiet);border:1px solid var(--rule);border-radius:9px;padding:0 10px;color:var(--ink-2);width:min(46%,220px);height:35px}
+#searchBox input{background:none;border:none;outline:none;box-shadow:none;min-width:0;width:100%;padding:0;font-size:13px;color:inherit}
+#searchBox:focus-within{border-color:var(--accent)}
+#settings-results{position:absolute;right:24px;top:57px;width:min(320px,90%);background:var(--sheet);box-shadow:0 9px 35px #1c3d4422;border:1px solid var(--rule);border-radius:10px;padding:7px;max-height:65%;overflow:auto;z-index:10}
+#settings-results button{display:flex;text-align:left;justify-content:space-between;width:100%;border:0;background:none;padding:10px;color:var(--ink);font-size:14px}
+#settings-results button:hover{background:var(--hover)}
+:scope#settings-dialog .settings-tabs{display:flex;flex-wrap:wrap;justify-content:space-between;margin:0;padding:0 15px;background:none;border-bottom:1px solid var(--rule);gap:0;border-radius:0}
+:scope#settings-dialog .settings-tabs button{flex:auto;white-space:nowrap;padding:9px 4px 13px;font-size:13px;border:0;border-radius:0;box-shadow:none;color:var(--ink-2);font-weight:600;min-height:0;background:none}
+:scope#settings-dialog .settings-tabs button[aria-selected=true]{color:var(--accent);box-shadow:inset 0 -3px var(--accent);font-weight:750}
+:scope#settings-dialog .settings-tabs button:hover{background:var(--quiet)}
+:scope#settings-dialog #settings-body{display:block;padding:0 clamp(14px,4vw,30px) 24px;margin-right:0}
+#settings-body .settings-section{display:flex;flex-direction:column;gap:12px;padding:20px 0;margin:0;min-width:0;border:none;border-bottom:1px solid var(--rule);background:none;position:static}
+#settings-body .settings-section.off-tab{display:none!important}
+#settings-body fieldset.settings-section{display:block}
+#settings-body fieldset.settings-section>*:not(legend){margin-top:12px}
+#settings-body legend{float:left;width:100%;margin:0 0 10px;padding:0}
+#settings-body legend+*{clear:both}
+#settings-body h3,#settings-body legend{font:700 17px/1.4 var(--body-font,var(--reading));letter-spacing:-.65px;color:var(--ink);padding:0;margin-top:0}
+#settings-body h3{margin-bottom:0}
+#settings-body .small-note,#settings-body p,#settings-body small{font-size:13px;line-height:1.55;color:var(--ink-2);margin:0}
+#settings-body :is(.button,select,input:not([type=radio],[type=checkbox])){font:600 13px/1.45 var(--body-font,var(--reading));border:1px solid color-mix(in srgb,var(--ink) 18%,transparent);border-radius:8px;padding:8px 12px;min-height:35px;box-shadow:none;background:var(--sheet);color:var(--ink)}
+#settings-body :is(input:not([type=radio],[type=checkbox]),select){font-size:14px;font-weight:400}
+#settings-body .button:not(:disabled):hover{background:var(--hover)}
+#settings-body .button.primary,#agent-link.primary{background:var(--accent);color:var(--button-ink);border:1px solid var(--accent);border-radius:8px}
+#settings-body .button.primary:hover{filter:brightness(.92);background:var(--accent)}
+#settings-body .text-button{background:none;border-color:transparent;color:var(--ink-2)}
+#settings-body .field{font-size:13px;font-weight:600;gap:6px}
+#settings-body .lead,#appAction,.rightRow,.agents button,.agents,.jumpRow{display:flex;align-items:center;gap:12px}
+.lead{justify-content:space-between}.syncHint{font-size:12px;color:var(--ink-2)}
+.agents{gap:10px}
+.agents button{flex:1;min-width:0;padding:13px 15px;border:1px solid var(--rule);border-radius:12px;background:var(--sheet);text-align:left;color:var(--ink);font-size:15px;font-weight:700}
+.agents button:hover{border-color:var(--accent)}
+.agents button[aria-pressed=true]{background:var(--pale);border-color:var(--accent);box-shadow:inset 0 0 0 .4px var(--accent);color:var(--ink)}
+.agents small{display:block;font-size:12px!important;font-weight:500}.agents button[aria-pressed=true] small{color:var(--ink-2)!important}
+.agents .mark{border-radius:10px;width:36px;height:36px;display:grid;place-content:center;background:#20323a;color:white;font:700 17px monospace;flex:none}
+.agents .orange{font:28px/1 serif;background:#fcf0e9;color:#bc512b}
+.agents i{margin-left:auto;width:15px;height:15px;flex:none;border:1px solid #b6c5c7;border-radius:50%}
+.agents [aria-pressed=true] i{background:var(--button-ink);border:5px solid var(--accent)}
+#appAction{justify-content:space-between;font-size:13px;color:var(--ink-2);margin:0 0 4px}
+#appAction button{flex:none;min-width:99px}
+#chat-access{border-top:1px solid var(--rule);padding-top:16px}
+#chat-access h3{font-size:15px}#chat-access-scope{padding:3px 0 5px}
+.rightRow{min-height:60px;border-bottom:1px solid var(--rule);padding:9px 0;cursor:pointer;font-size:14px;font-weight:650}
+.rightRow svg{color:var(--ink-2);flex:none}
+.rightRow span{flex:1}
+.rightRow small{display:block;font-weight:400;font-size:12.5px!important}
+.rightRow em{color:var(--accent);font-size:12px;font-style:normal}
+#settings-body input[type=checkbox]:is([role=switch],#automatic,#login-start,#show-meal,#deadline-alerts,#show-external-ai-work,#auto-notes,#auto-chats){appearance:none;position:relative;flex:none;display:inline-block;width:36px;height:21px;border:none;border-radius:20px;margin:0;vertical-align:middle;background:#b4c4c7;cursor:pointer;transition:background .16s}
+#settings-body input[type=checkbox]:is([role=switch],#automatic,#login-start,#show-meal,#deadline-alerts,#show-external-ai-work,#auto-notes,#auto-chats):checked{background:var(--accent)}
+#settings-body input[type=checkbox]:is([role=switch],#automatic,#login-start,#show-meal,#deadline-alerts,#show-external-ai-work,#auto-notes,#auto-chats)::before{content:"";position:absolute;left:3px;top:3px;width:15px;height:15px;background:white;border-radius:50%;box-shadow:0 1px 3px #152e3433;transition:transform .16s}
+#settings-body input[type=checkbox]:checked::before{transform:translateX(15px)}
+#chat-access input:disabled{opacity:.55;cursor:default}
+#chat-access-warning{font-size:12px!important}
+#settings-body .check-field{font-size:14px;gap:9px}
+#settings-body details{padding:0;border:0;background:none;color:var(--ink)}
+#settings-body details summary{cursor:pointer;padding:11px 12px;border-radius:8px;background:var(--quiet);font-size:13px;font-weight:600;color:var(--ink)}
+#settings-body details[open] summary{margin-bottom:12px}
+#settings-body details>div.extra{display:grid;gap:12px}
+#settings-body #mcp-settings-actions{padding:8px 0}
+#settings-body :is(#google-state,#backup-size-total,#downloads-folder,#ai-connected:not(:empty)){font-weight:600;border-radius:9px;background:var(--pale);padding:10px 12px;color:var(--accent)}
+#settings-body input{accent-color:var(--accent)}#settings-body .skin-choice,#settings-body .font-choice{border-radius:9px;padding:9px;border:1px solid var(--rule)}
+#settings-body :is(.skin-choice,.font-choice):has(:checked){border-color:var(--accent)}
+#settings-body .form-grid{gap:12px}
+#settings-body .form-grid>*{min-width:0}
+#settings-body .settings-section:last-of-type{border:none}
+@container (max-width:550px){:scope#settings-dialog .settings-tabs{padding:0 9px}:scope#settings-dialog .settings-tabs button{font-size:12px;padding:9px 2px}.agents button{padding:10px;gap:7px;font-size:13px}.agents .mark{width:28px;height:28px;font-size:14px}#settings-body .rightRow{gap:9px}.agents{gap:6px}}
+@container (max-width:450px){:scope#settings-dialog .settings-tabs button{flex:1 0 24%}.agents i{display:none}.rightRow svg{display:none}}
+#settings-body #backup-settings>label{display:flex;gap:10px;align-items:center;padding:9px 0;margin-top:0;border-bottom:1px solid var(--rule);font-weight:600}
+#settings-body #backup-settings>label span{margin-left:auto;color:var(--ink-2);font-size:13px;font-weight:400}
+#settings-body #backup-settings input{width:17px;height:17px}
+#settings-body .jumpRow{gap:6px;flex-wrap:wrap}#settings-body .jumpRow button{font-size:12px;padding:5px 11px;min-height:29px;border-radius:20px}
+#settings-body .jumpRow button:not(.primary){background:var(--quiet);border-color:var(--rule)}
+#settings-body .agent-install-row,#settings-body .settings-about>div{flex-wrap:wrap}
+#settings-body .settings-about button{padding:7px 10px}
+#settings-body .settings-about>div:last-of-type{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+#settings-body #app-version{order:-1;margin-right:auto}
+
+
+#settings-body #chat-access .rightRow{min-height:54px;padding:7px 0}
+#settings-body .agents button{padding-block:10px}
+#settings-body #chat-access-warning{padding-top:6px}
+#settings-body .lead{padding-top:0}
+#settings-body .settings-section[data-settings-tab=agents]{gap:10px;padding-top:16px}
+#settings-body .form-grid .field{min-width:0}
+#settings-body #google-settings .google-points{margin-top:12px;line-height:1.7}
+#settings-body #chat-room-settings summary{width:100%}
+#settings-body #ai-settings>p:empty{display:none}
+#settings-body #ai-settings>label,#settings-body #ai-key-options>label{font-weight:600;font-size:14px}
+#settings-body .skin-choices{grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr))}
+@container (max-width:480px){#settings-body .form-grid{display:flex;flex-wrap:wrap}#settings-body .form-grid>*{flex:1 1 115px}#settings-body .form-grid .span-2{flex-basis:100%}.rightRow small{font-size:12px!important}#settings-body #app-version{width:100%}#settings-body .rightRow{word-break:normal}}
+#settings-body .jumpRow{display:flex;flex-direction:row;width:auto;height:auto;position:static}
+#settings-body .skin-choices{grid-template-columns:repeat(auto-fit,minmax(min(118px,100%),1fr))}#settings-body .skin-name small{font-size:11px;line-height:1.35}
+#settings-body .extra{min-width:0} #settings-body .google-points li{margin-bottom:6px}:scope#settings-dialog .settings-tabs button{letter-spacing:-.35px}
+@container (max-width:400px){:scope#settings-dialog .settings-tabs button{font-size:12px}}
+
+:scope#settings-dialog {border:1px solid var(--rule);border-radius:15px;box-shadow:0 14px 58px #0a23332b;padding:0;background:var(--sheet)}
+
+:scope#settings-dialog .settings-tabs{flex:none}
+:scope#settings-dialog [hidden]{display:none!important}
+:scope#settings-dialog #settings-body{margin:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+#settings-results{top:calc(100% - 3px);max-height:min(45vh,360px);right:24px}
+#settings-body .settings-section :is(.extra, .setting-check, .field, .form-grid, .ai-actions, .font-choices, .skin-choices){min-width:0}
+#settings-body .settings-section .ai-actions{flex-wrap:wrap}
+#settings-body .settings-section label{overflow-wrap:anywhere}
+#settings-body .settings-section input:not([type=checkbox],[type=radio]), #settings-body select{min-width:0;max-width:100%}
+#settings-body .settings-section :is(.button,select):disabled{opacity:.62}
+#settings-body .settings-section input[role=switch]:checked:before{background:var(--button-ink)}
+#settings-body .settings-section input[type=checkbox]:checked:before{background:var(--button-ink)}
+#settings-body .settings-section .error{color:var(--red)}
+#settings-body .small-note[role=status]:empty{display:none}
+#settings-body .agents button{color:var(--ink);letter-spacing:normal}
+#settings-body .agents button[aria-pressed=true]{color:var(--ink);background:var(--pale)}
+#settings-body #chat-access .rightRow{position:relative;cursor:pointer}
+#settings-body .agents button .mark{background:#20323a;color:#fff}
+#settings-body .agents button .orange{background:#fff0e5;color:#b84b25}
+#settings-body .rightRow:first-of-type{cursor:default}
+#settings-body #agent-link{min-width:96px}
+#settings-body #chat-access input[type=checkbox]:disabled{opacity:.58;cursor:default}
+#settings-body #chat-access .rightRow:has(input:focus-visible){outline:2px solid var(--accent)}
+#settings-body #chat-access .rightRow[hidden]{display:none!important}
+#settings-body #chat-access-warning{margin-top:9px}
+:scope#settings-dialog :is(button,summary,select,input):focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+#settings-body .jumpRow{margin-block:10px}
+#settings-body .settings-section details>summary{width:100%;list-style:revert}
+#settings-body .settings-section details[open]>.extra {margin:10px 0}
+#settings-body #rules-update{margin:0}
+#settings-body #ai-connected.off{background:var(--quiet);color:var(--ink-2)}
+#settings-body .rightRow .small-note{font-weight:normal}
+#settings-body .rightRow svg{height:19px;width:19px}
+#settings-body .settings-section fieldset{min-width:0}
+#settings-body #chat-access .rightRow span{min-width:0}
+#settings-body #agent-link.primary,#settings-body .button.primary{color:var(--button-ink);background:var(--accent)}
+#settings-body #google-conflicts:not(:empty){margin-top:10px}
+#settings-body .ai-connected .detail{font-weight:400}
+#settings-body #settings-error{color:var(--red)}
+#settings-body summary{cursor:pointer}
+:scope#settings-dialog .settings-section :is(input[type=checkbox],input[type=radio]){accent-color:var(--accent)}
+#settings-body :is(.agent-install-row,.chat-access-row){flex-wrap:wrap}
+@container (max-width:500px){
+  :scope#settings-dialog .settings-tabs button{flex:1 0 24%}
+  #settings-body .agents button{padding:8px;gap:6px}
+  #settings-body .agents i{display:none}
+  #settings-body .rightRow svg{display:none}
+  #settings-body #chat-access-scope{overflow-wrap:anywhere}
+}
+@media (prefers-reduced-motion:reduce){:scope#settings-dialog *{transition:none!important}}
+
+
+}
+
+#settings-dialog .settings-tabs button { flex: 1 0 auto; width: auto; overflow: visible; white-space: nowrap; text-overflow: clip; }
+#settings-dialog .settings-tabs button:hover { background:var(--quiet); }
+#settings-dialog .settings-head { position: relative; }
+#settings-dialog #settings-body .agents button:disabled { cursor:wait; }
+#settings-dialog #settings-body .agents [aria-pressed=true] i { background:var(--button-ink); }
+#settings-dialog #settings-body .rightRow:has(input:disabled) { cursor:default; }
+#settings-dialog #settings-body #chat-access .rightRow:first-of-type { cursor:default; }
+#settings-dialog #settings-body .setting-check label {display:flex;align-items:center;gap:9px}
+#settings-dialog #settings-body #chat-access .rightRow input { flex-shrink:0; }
+#settings-dialog .jumpRow {display:flex;gap:6px;flex-wrap:wrap}
+#settings-dialog .settings-section {scroll-margin-top:8px}
+#settings-dialog #settings-results {border:1px solid var(--rule);font-weight:400}
+#settings-dialog #settings-results button {min-width:0;line-height:1.55}
+#settings-dialog .settings-head #settings-close {margin:0;flex:none}
+#settings-dialog #searchBox input {border:none;background:none;box-shadow:none;min-height:0}
+#settings-dialog #searchBox input::placeholder {color:var(--ink-2);opacity:1}
+#settings-dialog #settings-body .settings-section[hidden],#settings-dialog [hidden] {display:none!important}
+:root:is([data-skin=retro],[data-skin=brutal],[data-skin=news],[data-skin=contrast]) #settings-dialog :is(.agents button,summary,.button,select,#searchBox){border-radius:3px}
+:root[data-skin=retro] #settings-dialog .settings-head{padding:6px 8px}
+:root[data-skin=retro] #settings-dialog #searchBox{background:white;color:#161616}
+:root[data-skin=contrast] #settings-dialog :is(summary,.agents button){border:2px solid currentColor}
+:root[data-skin=contrast] #settings-dialog #settings-body .agents button[aria-pressed=true]{outline:2px solid black}
+@container (max-width:510px){
+ #settings-dialog .settings-tabs {padding-inline:8px}
+ #settings-dialog .settings-tabs button {flex:1 0 24%;font-size:12px;padding:8px 2px}
+}
+
+/* 기존 스킨의 제목 띠와 글꼴을 유지한다. */
+#settings-dialog .settings-head {
+  display:flex; align-items:center; gap:8px; z-index:3;
+  margin:12px 16px 4px; padding:0 6px 0 0;
+  background:var(--panel-heading-plain,var(--sheet));
+  border-bottom:var(--panel-heading-edge,none);
+}
+#settings-dialog .settings-head #settings-heading {
+  flex:1; min-width:0; margin:0; padding:10px 12px;
+  color:var(--panel-heading-ink,var(--ink)); background:var(--panel-heading-bg,none);
+  font:700 18px/1.35 var(--panel-heading-font,var(--reading)); border-bottom:none;
+}
+#settings-dialog .settings-head #searchBox { width:min(45%,210px); background:var(--sheet); }
+#settings-dialog #settings-results { right:0; min-width:min(290px,92%); }
+#settings-dialog #settings-results button { font-size:14px; }
+#settings-dialog .settings-body .setting-check input[type=checkbox] { vertical-align:middle; }
+#settings-dialog .settings-tabs button {min-height:38px;padding-block:8px}
+#settings-dialog .settings-section[data-settings-tab=agents] { padding-top:14px;gap:10px }
+#settings-dialog #settings-body .settings-section .rightRow {cursor:default}
+#settings-dialog #settings-body .settings-section label.rightRow:has(input:enabled) {cursor:pointer}
+#settings-dialog #settings-body .settings-section .agents button {min-height:62px}
+#settings-dialog #settings-body .settings-section .agents small {color:var(--ink-2)}
+#settings-dialog #settings-body .settings-section details {margin:0}
+#settings-dialog #settings-body fieldset.settings-section details {margin:10px 0 0}
+#settings-dialog #settings-body .settings-section details[open] .extra {margin:10px 0}
+#settings-dialog #settings-body .settings-section .ai-actions {gap:6px;align-items:center}
+#settings-dialog #settings-body .settings-section .ai-actions .button {white-space:normal}
+#settings-dialog #settings-body #chat-access .rightRow:has(input:checked) svg {color:var(--accent)}
+#settings-dialog #settings-body .agents button small {font-weight:500}
+:root[data-skin=retro] #settings-dialog .settings-head {background:linear-gradient(90deg,#000080,#0a5fa8)}
+:root[data-skin=retro] #settings-dialog #settings-heading {background:none;color:white}
+:root[data-skin=retro] #settings-dialog .settings-head #settings-close {color:black;background:#d8d8d8}
+:root:is([data-skin=brutal],[data-skin=news],[data-skin=retro],[data-skin=contrast]) #settings-dialog {border-radius:2px}
+@container (max-width:390px){
+ #settings-dialog .settings-head {margin-inline:8px;gap:4px}
+ #settings-dialog .settings-head #settings-heading {padding:9px;font-size:16px}
+ #settings-dialog #settings-body .settings-section .agents button {padding:6px}
+}
+
+/* 설정 내비게이션과 공통 조작 */
+#settings-open { position:relative;display:inline-grid;place-items:center;min-width:34px;padding:5px 7px }
+#settings-open svg { display:block;pointer-events:none }
+#settings-open .settings-tip { display:none;position:absolute;top:calc(100% + 6px);right:0;background:var(--ink);color:var(--sheet);padding:5px 10px;white-space:nowrap;border-radius:6px;font:13px/1.5 "Malgun Gothic",sans-serif;z-index:20;pointer-events:none }
+#settings-open:is(:hover,:focus-visible) .settings-tip { display:block }
+body #settings-dialog[open] {
+  display:grid; grid-template-columns:clamp(148px,22%,184px) minmax(0,1fr);
+  grid-template-rows:66px minmax(0,1fr) auto;
+  width:min(840px,calc(100% - 28px));height:min(720px,calc(100vh / var(--zoom,1) - 30px));
+  padding:0; background:var(--sheet);color:var(--ink);
+  --rail:color-mix(in srgb,var(--accent) 5%,var(--sheet));
+  --btn-radius:9px;--btn-fill:color-mix(in srgb,var(--ink) 6%,var(--sheet));
+  --btn-active:color-mix(in srgb,var(--accent) 15%,var(--sheet));
+  font-family:"Pretendard","Malgun Gothic",sans-serif;letter-spacing:-.4px;
+}
+:root:is([data-skin=brutal],[data-skin=retro],[data-skin=news],[data-skin=contrast]) body #settings-dialog[open]{--btn-radius:3px}
+body #settings-dialog .settings-brand {grid-area:1/1;display:flex;gap:10px;align-items:center;background:var(--rail);font-size:18px;font-weight:bold;padding-left:23px}
+.settings-brand svg{color:var(--accent)}
+body #settings-dialog .settings-head {grid-area:1/2;align-self:stretch;display:flex;align-items:center;margin:0;padding:0 28px;gap:14px;background:none;border:0}
+body #settings-dialog .settings-head #settings-heading {font:700 20px/1.4 "Malgun Gothic",sans-serif;color:var(--ink);border:0;margin:0;padding:0;background:none;letter-spacing:-.8px}
+body #settings-dialog .settings-head #settings-heading::after {display:none}
+body #settings-dialog .settings-head #searchBox {background:var(--btn-fill);border-color:transparent;border-radius:18px;width:min(44%,180px)}
+body #settings-dialog #searchBox:focus-within {outline:2px solid var(--accent)}
+body #settings-dialog .settings-head #settings-close {border:0;box-shadow:none;background:none;color:var(--ink-2)}
+body #settings-dialog #settings-results {right:24px;top:56px}
+body #settings-dialog[open] .settings-tabs {grid-area:2/1/4/2;display:flex;flex-flow:column nowrap;align-items:stretch;justify-content:start;overflow:auto;gap:4px;padding:6px 11px;margin:0;border:none;background:var(--rail);border-radius:0}
+body #settings-dialog[open] .settings-tabs button {display:flex;flex:none;align-items:center;justify-content:start;gap:10px;min-height:42px;white-space:nowrap;padding:8px 12px;border:0;border-radius:var(--btn-radius);box-shadow:none;background:none;color:var(--ink-2);font:500 14px/1.45 "Malgun Gothic",sans-serif;letter-spacing:-.45px}
+body #settings-dialog[open] .settings-tabs button svg {flex:none}
+body #settings-dialog[open] .settings-tabs button[aria-selected=true] {color:var(--accent);font-weight:bold;background:var(--btn-active);box-shadow:none}
+body #settings-dialog #settings-body {grid-area:2/2;display:block;min-height:0;min-width:0;padding:0 28px 20px;margin:0;overflow:auto;scrollbar-width:thin}
+body #settings-dialog #settings-error {grid-area:3/2}
+body #settings-dialog #settings-body .settings-section {min-width:0;max-width:100%;padding:16px 0;gap:12px;border-bottom:1px solid var(--rule)}
+body #settings-dialog #settings-body .settings-section:is(:last-child,[data-settings-tab=ai]) {border:0}
+body #settings-dialog #settings-body .settings-section .button {
+  border:1px solid transparent;border-radius:var(--btn-radius);box-shadow:none;
+  min-height:35px;line-height:1.4;font-weight:600;font-size:13px;padding:7px 13px;
+  background:var(--btn-fill);color:var(--ink);text-decoration:none;white-space:normal;
+}
+body #settings-dialog #settings-body .settings-section .button.text-button {background:none;color:var(--accent);padding-inline:6px}
+body #settings-dialog #settings-body .settings-section .button:is(.primary,[aria-pressed=true]) {background:var(--accent);color:var(--button-ink)}
+body #settings-dialog :is(.button,.settings-tabs button,[data-provider]):enabled:hover {box-shadow:inset 0 0 0 2px color-mix(in srgb,var(--accent) 45%,transparent)!important}
+body #settings-dialog button:disabled {opacity:.58}
+body #settings-dialog :is(button,input,select,summary):focus-visible {outline:2px solid var(--accent);outline-offset:2px}
+body #settings-dialog #settings-body .choice-buttons {grid-column:1/-1;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.choice-label {font-size:13px;font-weight:600;min-width:58px}
+#settings-dialog #profile-school {grid-template-columns:repeat(2,minmax(0,1fr))}
+#settings-dialog #profile-school .span-4 {grid-column:1/-1}
+#settings-dialog #ai-settings {display:block}
+#settings-dialog #ai-settings [hidden],#settings-dialog [hidden] {display:none!important}
+#settings-dialog .provider-tools {display:flex;gap:6px;flex-wrap:wrap;justify-content:end}
+#settings-dialog #provider-choices h4 {font-size:14px;margin:17px 0 0;padding-bottom:9px;border-bottom:1px solid var(--rule)}
+#settings-dialog #provider-choices h4 small {font-weight:400;color:var(--ink-2);margin-left:8px}
+#settings-dialog .provider-row {padding:2px 0}
+#settings-dialog .provider-row:has([aria-expanded=true]) {background:var(--rail);padding:4px 15px 10px;border-radius:calc(var(--btn-radius) + 4px);margin:6px 0}
+#settings-dialog .provider-row button[data-provider] {display:flex;align-items:center;text-align:left;gap:12px;width:100%;background:none;border:0;box-shadow:none;border-radius:var(--btn-radius);padding:9px 3px;font:14px/1.5 "Malgun Gothic",sans-serif;letter-spacing:-.4px;color:var(--ink);cursor:pointer}
+#settings-dialog [data-provider] svg {box-sizing:border-box;flex:none;width:35px;height:35px;padding:7px;border-radius:var(--btn-radius);background:var(--pale);color:var(--accent)}
+#settings-dialog [data-provider][aria-expanded=true] svg {background:var(--accent);color:var(--button-ink)}
+#settings-dialog [data-provider] small {display:block;color:var(--ink-2);font-size:12px}
+#settings-dialog [data-provider] em {margin-left:8px;font:600 11px/1.4 "Malgun Gothic",sans-serif;color:var(--accent);background:var(--sheet);border-radius:5px;padding:2px 5px}
+.provider-action {margin-left:auto;font-size:13px;font-weight:600;color:var(--accent);white-space:nowrap}
+#settings-dialog .provider-entry,#provider-links {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#settings-dialog #ai-key-options {flex:1 1 150px;min-width:0;margin:0}
+#settings-dialog #ai-key {box-sizing:border-box;width:100%;height:38px;padding:7px 10px;border-radius:var(--btn-radius);color:var(--ink);background:var(--sheet);border:1px solid var(--rule)}
+#settings-dialog #ai-hint {margin:2px 0 9px;line-height:1.55}
+#settings-dialog #ai-status:not([hidden]) {margin-top:10px}
+body #settings-dialog #settings-body #provider-links .button {font-size:12px;padding:5px 2px;min-height:30px}
+body #settings-dialog #settings-body .skin-choices {display:grid;grid-template-columns:repeat(auto-fit,minmax(126px,1fr));gap:6px}
+body #settings-dialog #settings-body .skin-choice {display:flex;align-items:center;gap:7px;min-width:0;min-height:44px;padding:6px 8px}
+#settings-dialog .skin-choice .skin-name small {display:none}
+body #settings-dialog #settings-body .skin-choice .skin-swatch {width:26px;min-width:26px;height:26px;border-radius:50%}
+@container (max-width:680px) {
+ body #settings-dialog .settings-head {padding-inline:14px;gap:6px}
+ body #settings-dialog #settings-body {padding-inline:14px}
+ body #settings-dialog[open] .settings-tabs button {padding:7px;gap:7px;font-size:13px}
+}
+@container (max-width:540px) {
+ body #settings-dialog[open] .settings-tabs {padding-inline:5px}
+ body #settings-dialog[open] .settings-tabs button {padding-inline:4px}
+ body #settings-dialog[open] .settings-tabs button svg {display:none}
+ body #settings-dialog #settings-body .provider-row {padding-inline:5px}
+ body #settings-dialog .settings-head #settings-heading {font-size:16px}
+}
+
+
+body #settings-dialog[open] .settings-tabs button {flex:0 0 auto}
+body #settings-dialog[open] .settings-tabs button[aria-selected=true]{box-shadow:none}
+body #settings-dialog[open] #settings-body .agents {display:grid;grid-template-columns:1fr auto;align-items:center;gap:8px}
+body #settings-dialog[open] #settings-body .agents button.agent-direct {min-height:36px;height:auto;width:auto;display:inline-flex;justify-content:center}
+#settings-dialog .agents .agent-direct::after {display:none}
+body #settings-dialog[open] #settings-body .agents button[id^=agent-pick] {padding:8px 12px;border:0;box-shadow:none;background:none}
+body #settings-dialog[open] #settings-body .agents button[id^=agent-pick][aria-pressed=true] {background:var(--rail)}
+#settings-dialog #chat-access summary {font-weight:bold;cursor:pointer}
+#settings-dialog #provider-choices button[aria-expanded=true] .provider-action {font-weight:400;color:var(--ink-2)}
+#settings-dialog #settings-body .provider-tools:has(button:not([hidden])) {margin:0 0 8px}
+#settings-dialog .provider-tools:has(button:not([hidden])) + #provider-choices h4:first-of-type {margin-top:8px}
+body #settings-dialog[open] #settings-body .settings-section:has(#set-ai-title) {padding-top:6px}
+#settings-dialog #settings-body #ai-status {overflow-wrap:anywhere}
+#settings-dialog .settings-tabs .tab-dot{flex:none}
+body #settings-dialog[open] #settings-body #skin-settings .skin-choice {cursor:pointer}
+body #settings-dialog[open] #settings-body #font-settings .font-choices {display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:8px}
+body #settings-dialog #settings-body .font-choice {display:flex;flex-wrap:wrap;column-gap:6px;height:auto}
+body #settings-dialog #settings-body .font-sample {white-space:normal;line-height:1.6}
+#settings-dialog[open] .settings-brand {height:100%}
+#settings-dialog[open] #settings-body #appAction {margin:0}
+#settings-dialog[open] #agent-action-hint {font-size:13px}
+#settings-dialog[open] #settings-body .settings-section .provider-entry #ai-connect {min-height:38px}
+#settings-dialog #settings-body .provider-tools:empty {display:none}
+
+#settings-dialog #provider-form {flex-basis:100%}
+#settings-dialog #settings-body .settings-sample {background:var(--rail);color:var(--ink);padding:12px 15px;border-inline-start:3px solid var(--accent);border-radius:var(--btn-radius);font-family:var(--reading);margin:8px 0}
+.settings-sample b {color:var(--accent);margin-right:10px}
+body #settings-dialog[open] #settings-body .settings-section .button:focus-visible {outline:2px solid var(--accent)}
+
+#settings-dialog #settings-body .classification-sample {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr));gap:12px;margin-top:12px}
+#settings-dialog .classification-sample div {padding:14px;background:var(--btn-fill);border-radius:var(--btn-radius);line-height:1.65}
+#settings-dialog .classification-sample div:last-child {background:var(--rail)}
+#settings-dialog .classification-sample small {display:block;color:var(--ink-2);margin-bottom:5px}
+#settings-dialog .classification-sample p {margin:0}
+#settings-dialog .classification-sample strong {color:var(--accent)}
+body #settings-dialog[open] #ai-connected:not(.off) {border-color:transparent;background:var(--rail)}

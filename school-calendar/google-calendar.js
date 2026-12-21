@@ -187,6 +187,10 @@ const same = (a,b) => JSON.stringify(a) === JSON.stringify(b);
 const timeFields = event => [event.start, event.end].map(v => v.date || new Date(v.timeZone === 'Asia/Seoul' && v.dateTime.length === 19 ? v.dateTime+'+09:00' : v.dateTime).toISOString());
 const signature = event => ({ summary:event.summary || '', when:timeFields(event) });
 const stamp = (task, entry) => digest([task.type, task.title, entry, task.done, task.pinned, task.important]);
+function importedTaskId(calendar, eventId) {
+  return crypto.createHash('sha256').update(calendar + ':' + eventId).digest('hex')
+    .slice(0,32).replace(/^(........)(....)(....)(....)(.*)$/,'$1-$2-$3-$4-$5');
+}
 const remoteKey = id => 'work:' + id;
 function compact(event) {
   const { id, etag, start, end, summary, colorId } = event;
@@ -305,6 +309,47 @@ function pendingNotices(local, events, store) {
   return selected;
 }
 
+// 재설치·복원 후 처음 읽은 기존 일정은 날짜가 지났어도 다시 연결한다.
+function relinkEvents(tasks,state) {
+  const {events,cache}=state;
+  const claimed = new Set(Object.values(events).map(r => r.id));
+  const unclaimed = Object.values(cache).filter(remote => !claimed.has(remote.id));
+  if (!unclaimed.length) return false;
+  const unmatched = localEvents(tasks,{ ...state,since:'' });
+  const byTaskId = new Map(), byEventId = new Map();
+  for (const [key,item] of unmatched) {
+    if (events[key]) { unmatched.delete(key); continue; }
+    if (!byTaskId.has(item.task.id)) byTaskId.set(item.task.id,[]);
+    byTaskId.get(item.task.id).push(key);
+    byEventId.set(copyId(state.calendars.work,'event:' + key),key);
+  }
+  // 앱이 만든 일정은 날짜 식별자 또는 구글 일정 ID로, 구글에서 시작한 일정은 업무 ID로 찾는다.
+  let changed = false;
+  for (const remote of unclaimed) {
+    let key = remote.sourceKey;
+    if (!unmatched.has(key)) {
+      const imported = byTaskId.get(importedTaskId(state.calendars.work,remote.id));
+      key = byEventId.get(remote.id) ?? (imported?.length === 1 ? imported[0] : key);
+    }
+    if (typeof key !== 'string' || !key) continue;
+    if (!unmatched.has(key)) {
+      if (remote.unsupported) continue;
+      const related = (byTaskId.get(key.split(':')[0]) || []).filter(k => unmatched.has(k));
+      const exact = related.filter(k => same(signature(unmatched.get(k).body),signature(remote)));
+      if (exact.length === 1) key = exact[0];
+      else if (related.length === 1 && unmatched.get(related[0]).task.dates.length === 1) key = related[0];
+      else continue;
+    }
+    const item = unmatched.get(key);
+    // 기준값이 없는 서로 다른 사본은 어느 쪽도 덮어쓰지 않는다.
+    events[key] = !remote.unsupported && same(signature(item.body),signature(remote)) && item.which === remote.which
+      ? snapshot(item,remote) : { which:remote.which, id:remote.id };
+    unmatched.delete(key);
+    changed = true;
+  }
+  return changed;
+}
+
 function snapshot(local, remote) {
   return { which:local.which, id:remote.id, hash:local.hash, etag:remote.etag,
     local:signature(local.body), remote:signature(remote), descriptionHash:digest(local.body.description),
@@ -325,6 +370,7 @@ class GoogleCalendarSync {
     this.openExternal = openExternal;
     this.getTasks = getTasks;
     this.store = store;
+    if (store) store.guardBackupRestore = restore => this.guardBackupRestore(restore);
     this.onChange = onChange || (() => {});
     this.fetch = fetchImpl;
     this.state = { connected: false, email: null, token: null, calendars: {}, events: {}, lastSync: null, error: null };
@@ -362,8 +408,30 @@ class GoogleCalendarSync {
     await writeJson(this.file,this.state);
   }
 
+  // 동기화도 store.serialize를 사용한다. 저장 잠금을 잡기 전에 진행 중인 작업을 마친다.
+  async guardBackupRestore(restore) {
+    if (this.restoring || this.connecting || this.disconnecting) throw new Error('진행 중인 작업이 끝나면 다시 복원해 주세요.');
+    this.restoring = true;
+    clearTimeout(this.timer);
+    try {
+      await this.running;
+      return await restore(async () => {
+        // 백업에 없는 업무는 삭제 명령이 아니다. 계정과 달력은 유지하고 새로 대조한다.
+        if (!this.state.calendars.work && !Object.keys(this.state.events).length) return;
+        const next = { ...this.state,events:{},cache:{},tokens:{},conflicts:[],lastSync:null,skipped:0 };
+        await writeJson(this.file,next);
+        this.state = next;
+        this.checkedWork = null;
+      });
+    } finally {
+      this.restoring = false;
+      this.schedule();
+    }
+  }
+
   // ---- 연결 ----
   connect() {
+    if (this.restoring) return Promise.reject(new Error('백업을 복원하고 있습니다.'));
     if (this.disconnecting) return Promise.reject(new Error('연결을 끊는 중입니다.'));
     if (this.connecting) return this.connecting;
     if (this.running) return Promise.reject(new Error('동기화가 끝나면 다시 연결해 주세요.'));
@@ -425,6 +493,7 @@ class GoogleCalendarSync {
   }
 
   disconnect(options) {
+    if (this.restoring) return Promise.reject(new Error('백업을 복원하고 있습니다.'));
     if (this.disconnecting) return this.disconnecting;
     this.disconnecting = this.finishDisconnect(options).finally(() => { this.disconnecting = null; this.onChange(); });
     this.onChange();
@@ -518,14 +587,14 @@ class GoogleCalendarSync {
 
   // ---- 동기화 ----
   schedule(delay = 5000) {
-    if (this.disconnecting || !this.state.connected || this.state.needConsent || !this.client()) return;
+    if (this.restoring || this.disconnecting || !this.state.connected || this.state.needConsent || !this.client()) return;
     clearTimeout(this.timer);
     this.timer = setTimeout(() => void this.sync().catch(() => {}), delay);
     this.timer.unref?.();
   }
 
   sync(decision) {
-    if (this.connecting || this.disconnecting || !this.state.connected) return Promise.resolve();
+    if (this.restoring || this.connecting || this.disconnecting || !this.state.connected) return Promise.resolve();
     if (this.running) {
       if (decision) return this.running.then(() => this.sync(decision));
       this.again = true;
@@ -860,26 +929,7 @@ class GoogleCalendarSync {
       }
     }
 
-    // 재설치한 PC에서 구글에 남은 날짜 식별자를 우선 사용한다.
-    const claimed = new Set(Object.values(events).map(r => r.id));
-    const unmatched = new Map([...local].filter(([key]) => !events[key]));
-    for (const remote of Object.values(cache)) {
-      if (remote.unsupported || claimed.has(remote.id) || !remote.sourceKey) continue;
-      let key = remote.sourceKey;
-      if (!unmatched.has(key)) {
-        const related = [...unmatched].filter(([,it]) => it.task.id === key.split(':')[0]);
-        const exact = related.filter(([,it]) => same(signature(it.body),signature(remote)));
-        if (exact.length === 1) key = exact[0][0];
-        else if (related.length === 1 && related[0][1].task.dates.length === 1) key = related[0][0];
-        else continue;
-      }
-      const it = unmatched.get(key);
-      // 독립적으로 고친 두 사본은 기준값을 추측하지 않는다.
-      events[key] = same(signature(it.body),signature(remote)) && it.which === remote.which
-        ? snapshot(it,remote) : { which:remote.which, id:remote.id };
-      unmatched.delete(key);
-      claimed.add(remote.id);
-    }
+    if (relinkEvents(tasks,state)) local = localEvents(tasks,state);
     const conflicts = [];
     const linked = new Set(Object.values(events).map(rec => remoteKey(rec.id)));
     let skipped = 0;
@@ -1033,8 +1083,7 @@ class GoogleCalendarSync {
       if (lastDay(entry) < state.since && !remote.sourceKey) continue;
       const title = (remote.sourceKey || remote.done ? remote.summary?.replace(/^[✓□◇●]\s+/,'') : remote.summary)?.trim();
       if (!title || title.length > 180 || /[\x00-\x1f]/.test(title)) { skipped++; continue; }
-      const id = crypto.createHash('sha256').update(state.calendars.work + ':' + remote.id).digest('hex')
-        .slice(0,32).replace(/^(........)(....)(....)(....)(.*)$/,'$1-$2-$3-$4-$5');
+      const id = importedTaskId(state.calendars.work,remote.id);
       if (!byId.has(id)) {
         const task = this.store.googleTask(id,title,which,{ ...entry,...(remote.done && {done:true}),label:title.slice(0,LABEL_MAX),syncId:crypto.randomUUID() });
         additions.push(task);

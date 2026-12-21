@@ -194,4 +194,4 @@ async function applyTaskAction(store, taskId, revision, action) {
   return plan.value;
 }
 
-module.exports = { applyTaskAction, resultPath };
+module.exports = { applyTaskAction, resultPath, validResultName: name => cleanPart(name) && documents.test(name) };

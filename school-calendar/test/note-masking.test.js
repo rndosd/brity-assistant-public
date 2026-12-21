@@ -457,6 +457,39 @@ test('호칭이 생략된 이름은 같은 보관함의 검증된 이름으로�
   assert.equal(buildNoteInput(classificationNote(withMaskingContext(raw,new Map()))).latestBody,raw.body);
 });
 
+test('추가 가림은 시간·행사·모집 대상을 이름으로 추측하지 않는다', () => {
+  const { classificationNote } = require('../note-text');
+  for (const body of [
+    '나중에 전입생 서류를 제출하세요.',
+    '오늘은 결석 학생 명단을 금요일까지 제출해 주세요.',
+    '4학년 2반 어제는 결석, 금일은 조퇴, 오후에 보건실 방문',
+    '이번에 전입한 학생은 사전에 결석 여부를 알려 주세요.',
+    '학부모 연수회 및 학부모 봉사단 안내, 4-2 지원자 확인'
+  ]) {
+    assert.equal(buildNoteInput(classificationNote(note({ body }))).latestBody, body);
+  }
+});
+
+test('추가 가림은 같은 문장의 이름과 연락처 및 명시적인 이름 칸을 계속 보호한다', () => {
+  const { classificationNote } = require('../note-text');
+  const body = '오늘은 김가람 결석, 오후에 박보라 조퇴, 연락처 010-0000-1234\n학생명: 나중에';
+  const sent = buildNoteInput(classificationNote(note({ body }))).latestBody;
+  assert.match(sent, /^오늘은 \[학생 \d+\] 결석, 오후에 \[학생 \d+\] 조퇴/);
+  assert.doesNotMatch(sent, /김가람|박보라|010-0000-1234|나중에/);
+  assert.match(sent, /학생명: \[학생 \d+\]/);
+});
+
+test('학생 앞의 시간과 대상 표현을 가리거나 다른 쪽지의 이름으로 기억하지 않는다', () => {
+  const { classificationNote } = require('../note-text');
+  const { explicitStudentNames } = require('../privacy');
+  const body = '오늘은 학생에게 안내해 주세요.\n전입한 학생, 전출한 학생, 지각한 학생, 지원한 학생의 서류 확인';
+  assert.equal(buildNoteInput(note({ body })).latestBody, body);
+  assert.equal(buildNoteInput(classificationNote(note({ body }))).latestBody, body);
+  assert.deepEqual(explicitStudentNames([body]), []);
+  const names = '학생 성명: 전입한\n김가람, 박보라 학생의 서류';
+  assert.doesNotMatch(buildNoteInput(note({ body: names })).latestBody, /전입한|김가람|박보라/);
+});
+
 test('기본 분류는 기존 가림 규칙을 유지하고 추가 규칙은 적용하지 않는다', () => {
   const {classificationSource}=require('../note-text');
   const raw=note({body:'문의 moa@example.test, 12월 20일 제출'});

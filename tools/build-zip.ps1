@@ -92,7 +92,7 @@ function Copy-Guides([string]$destination) {
 
 function Copy-AppCode([string]$appOut) {
   New-Item -ItemType Directory -Force $appOut | Out-Null
-  $files = 'ai-provider.js','anthropic-api.js','backup.js','chat-batches.js','chat-decisions.js','claude-cli.js','codex-cli.js','collector-link.js','demo.js','feedback.js','main.js','neis.js','note-text.js','preload.js','refine.js','store.js','updater.js','work-prompt.js',
+  $files = 'ai-provider.js','anthropic-api.js','backup.js','file-care.js','chat-batches.js','chat-decisions.js','claude-cli.js','codex-cli.js','collector-link.js','demo.js','feedback.js','main.js','neis.js','note-text.js','preload.js','refine.js','store.js','updater.js','work-prompt.js',
            'resolve-codex.ps1','update-apply.ps1','refinement-schema.json','memo.js','memo-schema.json','rules-seed.md','CHANGES.json','chat-connection.js','chat-live.js','chat-actions.js','chat-school.js','chat-mcp.js','chat-source.js','chat-attachment.js','mcp-share.js','mcp-clients.js','codex-work.js','claude-work.js','note-work.js',
            'reply-draft.js','reply-schema.json','privacy.js','project-handoff.js','file-track.js','file-monitor.js','file-watch.ps1'
   $files += 'hwpx-text.js','hwpx-summary.js','hwpx-summary-schema.json','document-text.js','xlsx-tables.js'
@@ -190,7 +190,7 @@ if ($Seoryong) {
   $generalAi = '• 개인 OpenAI API 키 · Luna (권장)'
   $schoolAi = @'
 • 서룡 팩트챗 API · Luna (권장)
-  학교에서 받은 팩트챗 API 키를 붙여 넣고 ‘연결 시험 및 저장’을 누릅니다.
+  학교에서 받은 팩트챗 API 키를 붙여 넣고 ‘연결 확인 후 저장’을 누릅니다.
 • 개인 OpenAI API 키 · Luna
 '@
   if (!$setup.Contains($generalAi)) { throw 'AI-SETUP.txt에서 일반판 권장 연결 문구를 찾을 수 없습니다.' }
@@ -201,7 +201,7 @@ if ($Seoryong) {
 }
 Set-Content (Join-Path $root 'AI-SETUP.txt') $setup -Encoding utf8 -NoNewline
 $readme = @"
-브리티 메신저 캘린더 · Windows x64
+메신저 캘린더 · Windows x64
 이 프로그램은 브리티 메신저의 공식 기능이 아니라 개인이 만든 비공식 도구입니다(삼성SDS·교육청과 관계없음).
 
 1. ZIP 전체를 쓰기 가능한 폴더(예: 문서)에 풉니다.
@@ -245,7 +245,7 @@ Copy-Item (Join-Path $app 'update-apply.ps1') $patchRoot
 if ($Goe) { Set-Content (Join-Path $patchRoot 'goe.patch') 'goe' -Encoding ascii }
 "@echo off`r`nsetlocal`r`npowershell -NoLogo -NoProfile -ExecutionPolicy Bypass -File `"%~dp0update-apply.ps1`" -Staging `"%~dp0.`"`r`n" | Set-Content (Join-Path $patchRoot 'update.cmd') -Encoding ascii -NoNewline
 $patchGuide = @'
-브리티 메신저 캘린더 패치
+메신저 캘린더 패치
 
 보통은 캘린더 머리줄의 '업데이트' 버튼으로 바꿉니다. 버튼을 쓸 수 없을 때만 아래처럼 합니다.
 

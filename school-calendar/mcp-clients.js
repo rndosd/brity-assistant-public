@@ -91,9 +91,10 @@ class McpClients {
   }
 
   // 앱마다 'same' | 'added' | 'updated' | 'failed'(+ detail). 실패해도 다른 앱은 계속한다.
-  async connect() {
+  async connect(selected) {
     const result = {};
     for (const [app, client] of Object.entries(this.clients)) {
+      if (selected !== undefined && selected !== app) continue;
       try { result[app] = await this[app](client); }
       catch (error) { result[app] = 'failed'; result[app + 'Detail'] = String(error?.message || error).slice(0, 300); }
     }
@@ -101,7 +102,11 @@ class McpClients {
   }
 
   async disconnectManaged(app) {
-    if (!this.target.managed || !this.clients[app]) return false;
+    return this.target.managed ? this.disconnectMatching(app) : false;
+  }
+
+  async disconnectMatching(app) {
+    if (!Object.hasOwn(this.clients,app)) return false;
     const { cli, entry: read } = this.clients[app];
     const { name } = this.target;
     const entry = await read(cli, name);

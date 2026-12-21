@@ -1,4 +1,4 @@
-﻿// 브리티 메신저 캘린더 실행기: 같은 폴더의 runtime\electron.exe 를 켠다(.cmd 대신 아이콘 있는 실행 파일).
+﻿// 메신저 캘린더 실행기: 같은 폴더의 runtime\electron.exe 를 켠다(.cmd 대신 아이콘 있는 실행 파일).
 // build-launcher.ps1 이 Windows에 들어 있는 C# 컴파일러로 만든다. SAMPLE 이면 샘플(--demo)로 켠다.
 using System;
 using System.Diagnostics;
@@ -14,11 +14,7 @@ using System.Windows.Forms;
 
 static class Launcher
 {
-#if GOE
-    internal const string Title = "GOE 메신저 캘린더";
-#else
-    internal const string Title = "브리티 메신저 캘린더";
-#endif
+    internal const string Title = "메신저 캘린더";
 #if SAMPLE
     const string Arguments = "--demo";
 #else

@@ -6,7 +6,7 @@ const { spawn } = require('node:child_process');
 const { createInterface } = require('node:readline');
 const { fileTrack, findTracked, validTrack } = require('./file-track');
 
-const ADD = 1, REMOVE = 2, RENAME_FROM = 4, RENAME_TO = 5;
+const ADD = 1, REMOVE = 2, MODIFY = 3, RENAME_FROM = 4, RENAME_TO = 5;
 const OFFICE = {
   '.docx': { saved: /^~wrd[0-9a-f]+\.tmp$/i, backup: /^~wrl[0-9a-f]+\.tmp$/i },
   '.xlsx': { saved: /^[0-9a-f]{1,8}$/i, backup: /^[0-9a-f]{1,8}\.tmp$/i },
@@ -104,8 +104,16 @@ class FileMonitor {
     for (const [key, link] of links) {
       if (!local(link.path)) continue;
       const previous = this.entries.get(key);
-      if (previous && ((previous.savedPath === link.path && sameTrack(previous.savedTrack, link.track)) ||
+      // A write can finish after a subsequent move. Keep the newer watch and Office
+      // history only when the incoming path and ID match the snapshot we resolved.
+      const pending = previous?.resolved;
+      const finishingWrite = pending && pending.path === link.path && sameTrack(pending.track, link.track);
+      if (previous && (finishingWrite || (previous.savedPath === link.path && sameTrack(previous.savedTrack, link.track)) ||
           (previous.path === link.path && sameTrack(previous.track, link.track)))) {
+        if (finishingWrite) {
+          previous.resolved = null;
+          if (previous.path !== link.path || !sameTrack(previous.track, link.track)) this.changed(previous);
+        }
         previous.savedPath = link.path;
         previous.savedTrack = link.track;
         continue;
@@ -215,6 +223,9 @@ class FileMonitor {
         entry.backup = null;
         if (changedDirectory) await this.alignWatches();
       }
+      if (validTrack(current?.track) && (current.path !== file || !sameTrack(current.track, track))) {
+        entry.resolved = { path: current.path, track: current.track };
+      }
       return current;
     }
   }
@@ -257,6 +268,7 @@ class FileMonitor {
       const base = path.basename(entry.path);
       const format = OFFICE[path.extname(base).toLowerCase()];
       const known = entry.track.ino === ino;
+      if (action === MODIFY && known && name === base) this.changed(entry);
       if (entry.backup?.saved && name === base &&
           ((ino === entry.backup.saved.ino && (action === REMOVE || action === RENAME_FROM)) ||
            (ino !== entry.backup.saved.ino && (action === ADD || action === RENAME_TO)))) entry.backup.saved = null;

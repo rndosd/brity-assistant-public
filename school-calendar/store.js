@@ -1,11 +1,12 @@
 'use strict';
 
 const fs = require('node:fs/promises');
-const { constants, createReadStream } = require('node:fs');
+const { constants } = require('node:fs');
 const path = require('node:path');
 const { randomUUID, createHash } = require('node:crypto');
 const { isDeepStrictEqual } = require('node:util');
 const backup = require('./backup');
+const care = require('./file-care');
 const { readyChatBatches } = require('./chat-batches');
 const chatDecisions = require('./chat-decisions');
 const { classificationSource, restoreNoteAnswer, withMaskingContext, resolveNoteEvidence, noteEvidenceView, noteMask } = require('./note-text');
@@ -414,13 +415,7 @@ function attachmentSummaryKey(note, item, index) {
   return createHash('sha256').update(JSON.stringify([note.id, item.name, index])).digest('hex');
 }
 
-async function fileDigest(file) {
-  const hash = createHash('sha256');
-  for await (const chunk of createReadStream(file)) hash.update(chunk);
-  return hash.digest('hex');
-}
-
-
+const fileDigest = care.digest;
 
 function repeatOccurrences({ title, memo, entry, importance }, every, start, until, seriesId = randomUUID(), skip = []) {
   const kept = [...new Set(skip.filter(date => date !== start))].sort();
@@ -578,6 +573,7 @@ class CalendarStore {
     this.noteFiles.clear();
     this.invalidateSearch();
     await fs.mkdir(this.dataDir, { recursive: true });
+    await care.cleanTemps(this.dataDir, [...BACKUP_DATA_FILES, 'linked-file-index.json']);
     try {
       this.settings = await readJson(this.settingsPath);
       if (!this.settings || typeof this.settings !== 'object' || Array.isArray(this.settings)) throw new Error('Invalid settings');
@@ -641,7 +637,7 @@ class CalendarStore {
       });
       await this.checkRules();
     }
-    if (this.fileMonitor) await this.syncFileTracking();
+    if (this.fileMonitor || this.fileLinks.size) await this.syncFileTracking();
   }
 
   startFileTracking() {
@@ -689,8 +685,98 @@ class CalendarStore {
     return result && path.relative(real, result.real) === relative ? result.real : null;
   }
 
+  // Keep only local fingerprints, keyed by the original identity, never by name alone.
+  fileIdentity(link) {
+    const { track } = link;
+    return createHash('sha256').update(JSON.stringify([link.path, track?.dev, track?.ino])).digest('hex');
+  }
+
+  async rememberLinks(links) {
+    const index = path.join(this.dataDir, 'linked-file-index.json');
+    const prev = await readJson(index).catch(() => ({}));
+    const next = {};
+    for (const link of links.values()) {
+      const key = this.fileIdentity(link);
+      if (next[key]) continue;
+      const old = prev?.[key];
+      const print = await care.fingerprint(link.path, link.track, old).catch(() => null);
+      if (print || old) next[key] = print || old;
+    }
+    if (!isDeepStrictEqual(next, prev)) await writeJson(index, next);
+    this.linkPrints = next;
+  }
+
+  reconnectFolder(folder) {
+    return this.serialize(async () => {
+      if (!path.isAbsolute(folder)) throw new CalendarError('자료가 있는 폴더를 골라 주세요.');
+      await this.fileMonitor?.drain();
+      await this.syncFileTracking();
+      const missing = [], changes = new Map(), owners = new Map();
+      let unmatched = 0, ambiguous = 0;
+      for (const [key, link] of this.fileLinks) {
+        const current = await this.trackedLink(key, link.path, link.track, false);
+        if (current) {
+          owners.set(current.path.toLowerCase(), this.fileIdentity(link));
+          if (current.path !== link.path && within(folder, current.path)) changes.set(link, current);
+          continue;
+        }
+        const identity = this.fileIdentity(link);
+        const print = this.linkPrints?.[identity];
+        if (!print) { unmatched++; continue; }
+        missing.push({ path: link.path, identity, link, print });
+      }
+      const found = missing.length ? await care.candidates(folder, missing) : new Map();
+      const claims = new Map();
+      for (const item of missing) {
+        const key = care.signature(item.path, item.print);
+        if (!claims.has(key)) claims.set(key, new Set());
+        claims.get(key).add(item.identity);
+      }
+      for (const { path: oldPath, link, print, identity } of missing) {
+        const key = care.signature(oldPath, print);
+        const match = found.get(key);
+        if (match === undefined) { unmatched++; continue; }
+        const owner = match && owners.get(match.file.toLowerCase());
+        if (!match || claims.get(key).size > 1 || (owner && owner !== identity)) { ambiguous++; continue; }
+        const next = await newLessonFile(match.file);
+        const check = await care.fingerprint(next.path, next.track, match.print);
+        if (check?.hash !== print.hash) { unmatched++; continue; }
+        changes.set(link, next);
+      }
+      const updates = new Map();
+      for (const [link, next] of changes) updates.set(link.file, next);
+      if (changes.size) {
+        const records = { ...this.lessons.records };
+        let lessonsChanged = false;
+        for (const [id, record] of Object.entries(records)) {
+          if (!record.files.some(file => updates.has(file))) continue;
+          records[id] = { ...record, files: record.files.map(file =>
+            updates.has(file) ? this.lessonFileReplacement(file, updates.get(file)) : file) };
+          lessonsChanged = true;
+        }
+        if (lessonsChanged) {
+          const plan = { ...this.lessons, records };
+          await writeJson(this.lessonsPath, plan);
+          this.lessons = plan;
+        }
+        const tasks = this.tasks.map(task => {
+          const copies = task.downloadedAttachments;
+          if (!Array.isArray(copies) || !copies.some(copy => updates.has(copy))) return task;
+          return { ...task, downloadedAttachments: copies.map(copy => {
+            const next = updates.get(copy);
+            return !next ? copy : { ...copy, name: path.basename(next.path), folder: path.dirname(next.path),
+              atRoot: true, track: next.track };
+          }) };
+        });
+        if (tasks.some((task, i) => task !== this.tasks[i])) await this.commit(tasks);
+        else await this.syncFileTracking();
+      }
+      return { connected: changes.size, ambiguous, unmatched };
+    });
+  }
+
+
   async syncFileTracking() {
-    if (!this.fileMonitor) return;
     const links = new Map();
     for (const [id, record] of Object.entries(this.lessons.records)) {
       for (const file of record.files) links.set(this.lessonFileKey(file), {
@@ -705,6 +791,7 @@ class CalendarStore {
         });
       })));
     this.fileLinks = links;
+    await this.rememberLinks(links).catch(() => { this.linkPrints = {}; });
     return this.fileMonitor?.sync(links);
   }
 
@@ -716,7 +803,11 @@ class CalendarStore {
     const binding = this.fileLinks.get(key);
     if (!binding || !this.fileMonitor) return;
     const current = await this.trackedLink(key, binding.path, binding.track, false);
-    if (!current || (current.path === binding.path && sameTrack(current.track, binding.track))) return;
+    if (!current) return;
+    if (current.path === binding.path && sameTrack(current.track, binding.track)) {
+      await this.rememberLinks(this.fileLinks);
+      return;
+    }
     if (binding.lesson) {
       const record = this.lessonRecord(binding.id);
       const next = this.lessonFileReplacement(binding.file, current);
@@ -773,7 +864,7 @@ class CalendarStore {
   }
 
   // 백업 ZIP 한 개(Buffer). API 키 같은 이 PC 전용 값은 넣지 않는다.
-  async backupBuffer({ noteFiles = true, lessonFiles = true } = {}) {
+  async backupBuffer({ noteFiles = true, lessonFiles = true, resultFiles = true } = {}) {
     const entries = [];
     for (const name of BACKUP_DATA_FILES) {
       let data = await fs.readFile(path.join(this.dataDir, name)).catch(error => { if (error.code === 'ENOENT') return null; throw error; });
@@ -797,12 +888,14 @@ class CalendarStore {
       if (folder === 'notes') inbox = items.length;
       entries.push(...items);
     }
-    await this.prepareBackupAttachments(entries, false, noteFiles);
+    const missingAttachments = [], missingResults = [];
+    await this.prepareBackupAttachments(entries, false, noteFiles, missingAttachments);
+    await this.prepareResults(entries, false, resultFiles, missingResults);
     const missingLessons = lessonFiles ? await this.bundleLessonFiles(entries) : 0;
-    const manifest = { kind: backup.KIND, version: 3, noteFiles, lessonFiles, missingLessons, createdAt: new Date().toISOString(), tasks: this.tasks.length, notes: inbox };
+    const manifest = { kind: backup.KIND, version: 4, noteFiles, lessonFiles, resultFiles, missingLessons, missingAttachments, missingResults, createdAt: new Date().toISOString(), tasks: this.tasks.length, notes: inbox };
     entries.unshift({ name: backup.MANIFEST, data: Buffer.from(JSON.stringify(manifest, null, 2)) });
     try {
-      return { buffer: await backup.writeBackupZip(entries), manifest };
+      return { buffer: await backup.writeBackupZip(entries, backup.MAX_ZIP_BYTES, true), manifest };
     } catch (error) {
       if (error instanceof backup.BackupLimitError) throw new CalendarError(error.message);
       throw error;
@@ -820,15 +913,60 @@ class CalendarStore {
     const lessons = [{ name: 'data/lessons.json', data: Buffer.from(JSON.stringify(this.lessons)) }];
     await this.bundleLessonFiles(lessons);
     const lessonBytes = lessons.reduce((sum, entry) => sum + (entry.size || 0), 0);
-    return { noteBytes, lessonBytes };
+    const results = [entries[0]];
+    await this.prepareResults(results, false);
+    const resultBytes = results.reduce((sum, item) => sum + (item.size || 0), 0);
+    return { noteBytes, lessonBytes, ...(resultBytes && { resultBytes }) };
   }
 
   createBackup(options) {
     return this.serialize(() => this.backupBuffer(options));
   }
 
+  async prepareResults(entries, restoring, include = true, missing = []) {
+    const byName = new Map(entries.map(entry => [entry.name, entry]));
+    const entry = byName.get('data/tasks.json');
+    const saved = JSON.parse(entry.data.toString('utf8').replace(/^\uFEFF/, ''));
+    const { resultPath, validResultName } = require('./chat-actions');
+    const batch = 'restored-' + randomUUID();
+    for (const task of Array.isArray(saved) ? saved : saved.tasks) {
+      if (!Object.hasOwn(task, 'resultFiles')) continue;
+      const items = Array.isArray(task.resultFiles) ? task.resultFiles : [];
+      delete task.resultFiles;
+      if (!include) continue;
+      for (const item of items) {
+        const name = path.basename(String(item?.path || item?.name || ''));
+        const prefix = 'result-files/' + task.id + '/';
+        const index = task.resultFiles?.length || 0;
+        const key = prefix + index + '/' + name;
+        if (!TASK_ID.test(task.id) || !validResultName(name) || !backup.safeEntryName(key)) {
+          missing.push(name || '이름 없는 결과 파일');
+          continue;
+        }
+        let target = key;
+        if (restoring) {
+          // Never revive a path from another machine, even when a namesake exists here.
+          if (typeof item.path !== 'string' || !item.path.startsWith('result-files/')) { missing.push(name); continue; }
+          const result = byName.get(key);
+          if (item.path !== key || result?.name !== key) throw new CalendarError('백업에서 업무 결과 파일을 찾을 수 없습니다.');
+          const rel = ['tasks', task.id, batch, String(index), name];
+          result.name = 'data/' + rel.join('/');
+          target = path.join(this.dataDir, ...rel);
+        } else {
+          const file = await resultPath(this, task.id, item.path).catch(() => null);
+          if (!file) { missing.push(name); continue; }
+          entries.push({ name: key, path: file, size: (await fs.stat(file)).size });
+        }
+        (task.resultFiles ??= []).push({ name, path: target, at: item.at });
+      }
+    }
+    if (restoring && entries.some(e => e.name.startsWith('result-files/'))) throw new CalendarError('업무에 연결되지 않은 결과 파일이 있습니다.');
+    entry.data = Buffer.from(JSON.stringify(saved, null, 2) + '\n');
+  }
+
+
   // ZIP에는 PC 경로 대신 files/쪽지ID/...를 기록한다. 수정하지 않은 작업 사본은 복원 시 원본에서 만든다.
-  async prepareBackupAttachments(entries, restoring, includeFiles = true) {
+  async prepareBackupAttachments(entries, restoring, includeFiles = true, missing = []) {
     const byName = new Map(entries.map(entry => [entry.name, entry]));
     const taskEntry = byName.get('data/tasks.json');
     const parse = entry => JSON.parse(entry.data.toString('utf8').replace(/^\uFEFF/, ''));
@@ -854,14 +992,16 @@ class CalendarStore {
         const relative = parts.slice(filesAt).join('/');
         delete item.originalPath;
         if (filesAt < 0 || parts[filesAt + 1] !== note.id || parts.length <= filesAt + 2 || !backup.safeEntryName(relative)) {
+          if (!restoring && includeFiles) missing.push(path.basename(oldPath));
           item.path = '';
           continue;
         }
         item.path = restoring ? path.join(this.inboxDir, ...relative.split('/')) : relative;
+        if (!restoring && includeFiles && !byName.has('inbox/' + relative)) missing.push('원본 ' + path.basename(relative));
         const link = Array.isArray(links) && links.find(copy => copy?.source === oldPath);
         if (!link || typeof link.name !== 'string' || !fileName(link.name)) continue;
         const location = restoring ? null : await this.backupLinkedPath(task, link);
-        if (!restoring && !location) continue;
+        if (!restoring && !location) { missing.push('작업 사본 ' + link.name); continue; }
         const name = location ? path.basename(location) : link.name;
         const working = `data/${WORKING_ATTACHMENTS}/${note.id}/${index}/${name}`;
         const original = byName.get('inbox/' + relative);
@@ -942,7 +1082,7 @@ class CalendarStore {
 
   // 되돌리기: 지금 자료를 data/되돌리기 전 백업/에 먼저 떠 두고, 백업 내용으로 바꾼다.
   restoreBackup(buffer, confirmSelection) {
-    return this.serialize(async () => {
+    const restore = beforeReplace => this.serialize(async () => {
       let entries;
       try {
         entries = backup.readZip(buffer);
@@ -952,11 +1092,12 @@ class CalendarStore {
       const manifestEntry = entries.find(entry => entry.name === backup.MANIFEST);
       let manifest;
       try { manifest = JSON.parse(manifestEntry.data.toString('utf8')); } catch { manifest = null; }
-      if (manifest?.kind !== backup.KIND) throw new CalendarError('브리티 메신저 캘린더 백업 파일이 아닙니다.');
-      if (confirmSelection && (manifest.noteFiles === false || manifest.lessonFiles === false || manifest.missingLessons > 0)) {
-        if (!await confirmSelection(manifest)) return { canceled: true };
-      }
+      if (manifest?.kind !== backup.KIND) throw new CalendarError('메신저 캘린더 백업 파일이 아닙니다.');
       const allowed = name => {
+        if (name.startsWith('result-files/')) {
+          const parts = name.split('/');
+          return parts.length === 4 && TASK_ID.test(parts[1]) && /^\d+$/.test(parts[2]) && !!fileName(parts[3]);
+        }
         if (name.startsWith('lesson-files/')) {
           const parts = name.split('/');
           return parts.length === 3 && /^\d+$/.test(parts[1]) && !!fileName(parts[2]);
@@ -984,24 +1125,20 @@ class CalendarStore {
         throw new CalendarError('백업 파일의 업무 목록이 손상되어 되돌리지 않았습니다.');
       }
 
+      for (const key of ['missingResults', 'missingAttachments']) {
+        manifest[key] = Array.isArray(manifest[key]) ? manifest[key].filter(v => typeof v === 'string') : [];
+      }
+      await this.prepareResults(files, true, manifest.resultFiles !== false, manifest.missingResults);
+      if (confirmSelection && (manifest.noteFiles === false || manifest.lessonFiles === false || manifest.resultFiles === false ||
+          manifest.missingLessons > 0 || manifest.missingResults.length || manifest.missingAttachments.length)) {
+        if (!await confirmSelection(manifest)) return { canceled: true };
+      }
       this.restoreLessonFiles(files);
       await this.prepareBackupAttachments(files, true);
       const safetyDir = path.join(this.dataDir, BEFORE_RESTORE);
       await fs.mkdir(safetyDir, { recursive: true });
-      const safety = path.join(safetyDir, `되돌리기-전-${stampNow()}.zip`);
-      await fs.writeFile(safety, (await this.backupBuffer()).buffer, { flag: 'wx' });
-
-      for (const name of BACKUP_DATA_FILES) if (name !== 'settings.json') await fs.rm(path.join(this.dataDir, name), { force: true });
-      for (const folder of [...BACKUP_DATA_FOLDERS, WORKING_ATTACHMENTS]) await fs.rm(path.join(this.dataDir, folder), { recursive: true, force: true });
-      for (const name of BACKUP_INBOX_FILES) await fs.rm(path.join(this.inboxDir, name), { force: true });
-      for (const folder of BACKUP_INBOX_FOLDERS) await fs.rm(path.join(this.inboxDir, folder), { recursive: true, force: true });
-      for (const entry of files) {
-        if (entry.name === 'data/settings.json') continue;
-        const [root, ...parts] = entry.name.split('/');
-        const target = path.join(root === 'data' ? this.dataDir : this.inboxDir, ...parts);
-        await fs.mkdir(path.dirname(target), { recursive: true });
-        await fs.writeFile(target, entry.data);
-      }
+      const safety = path.join(safetyDir, `되돌리기-전-${stampNow()}-${randomUUID()}.zip`);
+      await care.saveVerified(safety, (await this.backupBuffer()).buffer);
       // 설정: 백업 값에 이 PC의 연결 정보를 얹는다. 다른 PC의 AI 키는 풀 수 없으니 같은 방식으로 연결돼 있지 않으면 끈다.
       const current = this.settings;
       const settings = { ...restoredSettings };
@@ -1023,16 +1160,39 @@ class CalendarStore {
       settings.baselineAt = now;
       settings.baselineInbox = this.inboxDir;
       if (this.downloadsDir) settings.downloadsStartedAt = now;
-      await writeJson(this.settingsPath, settings);
-      this.settings = settings;
-      this.tasks = [];
-      this.chatProgress = new Map();
-      this.chatBatches = new Map();
-      this.messageViews = new Set();
-      this.notes = new Map();
-      await this.init();
+      const settingsFile = files.find(e => e.name === 'data/settings.json');
+      const data = Buffer.from(JSON.stringify(settings, null, 2) + '\n');
+      if (settingsFile) settingsFile.data = data;
+      else files.push({ name: 'data/settings.json', data });
+      const newFolders = new Set();
+      for (const { name } of files) {
+        const parts = name.split('/');
+        if (parts[0] !== 'data') continue;
+        if (parts[1] === 'restored-lessons') newFolders.add(parts.slice(1, 3).join('/'));
+        if (parts[1] === 'tasks') newFolders.add(parts.slice(1, 4).join('/'));
+      }
+      const previousNotes = this.notes;
+      const previousFiles = new Map(this.noteFiles);
+      const load = async () => {
+        this.tasks = [];
+        this.chatProgress = new Map();
+        this.chatBatches = new Map();
+        this.messageViews = new Set();
+        this.notes = new Map();
+        await this.init();
+      };
+      await care.replaceFiles({ data: this.dataDir, inbox: this.inboxDir }, {
+        data: [...BACKUP_DATA_FILES, ...BACKUP_DATA_FOLDERS, WORKING_ATTACHMENTS, 'linked-file-index.json', ...newFolders],
+        inbox: [...BACKUP_INBOX_FILES, ...BACKUP_INBOX_FOLDERS]
+      }, files, async () => { await load(); await beforeReplace?.(); }, async () => {
+        await load();
+        this.notes = previousNotes;
+        this.noteFiles = previousFiles;
+      });
+
       return { safety, aiReset: !sameAi && (restoredSettings.aiProvider ?? 'none') !== 'none', manifest };
     });
+    return this.guardBackupRestore ? this.guardBackupRestore(restore) : restore();
   }
 
   serialize(action) {
@@ -1056,8 +1216,8 @@ class CalendarStore {
       return task.id !== old.id || task.title !== old.title || task.noteId !== old.noteId ||
         task.chatSource?.roomTitle !== old.chatSource?.roomTitle || task.chatSource?.observedAt !== old.chatSource?.observedAt;
     })) this.invalidateSearch();
-    const downloadsChanged = this.fileMonitor && (tasks.length !== this.tasks.length || tasks.some((task, i) =>
-      task.downloadedAttachments !== this.tasks[i]?.downloadedAttachments));
+    const downloadsChanged = tasks.some((task, i) => task.downloadedAttachments !== this.tasks[i]?.downloadedAttachments) ||
+      this.tasks.slice(tasks.length).some(task => task.downloadedAttachments?.length);
     this.tasks = tasks;
     this.chatProgress = chatProgress;
     if (downloadsChanged) await this.syncFileTracking();
@@ -1384,6 +1544,7 @@ class CalendarStore {
       const notes = new Map();
       const byNote = new Map(this.tasks.map(task => [task.noteId, task]));
       const recovered = new Map();
+      const downloadWarnings = new Set();
       const added = [];
       let pending = 0;
       // Read timestamps even when the directory entries did not change. Writes in place do not update the directory.
@@ -1440,6 +1601,7 @@ class CalendarStore {
               if (ranged && !task.rangeImported) task.rangeImported = { day: localDay(new Date()) };
               if (!ranged && this.downloadsDir && note.verified === true && Number(stat.mtimeNs / 1000000n) >= this.settings.downloadsStartedAt) {
                 const downloads = await this.copyDownloads(note);
+                if (this.downloadWarning) downloadWarnings.add(this.downloadWarning);
                 if (downloads.length) task.downloadedAttachments = downloads;
               }
               if (existing) recovered.set(task.id, task);
@@ -1478,6 +1640,7 @@ class CalendarStore {
       this.notes = notes;
       this.noteFilesDir = realNotesDir;
       this.noteFiles = noteFiles;
+      if (downloadWarnings.size) this.downloadWarning = [...downloadWarnings].join(' ');
       return finish('ready', pending, notesChanged || tasksChanged);
     });
   }
@@ -1995,13 +2158,10 @@ class CalendarStore {
     if (custom) {
       try {
         const folder = await this.writableFolder(custom);
-        this.downloadWarning = null;
-        return folder;
-      } catch {
-        this.downloadWarning = `첨부 저장 폴더(${custom})를 쓸 수 없어 기본 다운로드 폴더에 저장했습니다. 설정에서 폴더를 확인해 주세요.`;
-      }
+        return { folder, fallback: false };
+      } catch {}
     }
-    return this.writableFolder(this.downloadsDir, true);
+    return { folder: await this.writableFolder(this.downloadsDir, true), fallback: !!custom };
   }
 
   setDownloadsDir(folder) {
@@ -2030,17 +2190,25 @@ class CalendarStore {
 
   async copyDownloads(note) {
     const downloaded = [];
-    let folder;
+    let folder, fallback, unavailable = false;
+    const failures = [];
+    const existing = this.tasks.find(task => task.noteId === note.id);
+    const seen = new Set();
     for (const attachment of note.attachments) {
-      const source = await this.attachmentPath(note, attachment);
-      if (!source) continue;
-      if (!folder) {
-        try {
-          folder = await this.downloadFolder();
-        } catch {
-          break;
-        }
+      if (!attachment.path || seen.has(attachment.path)) continue;
+      seen.add(attachment.path);
+      const prior = existing?.downloadedAttachments?.find(copy => copy.source === attachment.path);
+      if (prior && await this.backupLinkedPath(existing, prior)) {
+        // A retry must keep an independently edited copy, even after a rename.
+        downloaded.push(prior);
+        continue;
       }
+      const source = await this.attachmentPath(note, attachment);
+      if (!folder && !unavailable && source) {
+        try { ({ folder, fallback } = await this.downloadFolder()); }
+        catch { unavailable = true; }
+      }
+      if (!folder || !source) { failures.push(path.basename(attachment.path)); continue; }
       const parsed = path.parse(source);
       if (attachment.originalPath && path.isAbsolute(attachment.originalPath) && fileName(path.basename(attachment.originalPath))) {
         const original = await realDescendant(folder, attachment.originalPath, 'file').catch(() => null);
@@ -2053,6 +2221,7 @@ class CalendarStore {
           }
         }
       }
+      const count = downloaded.length;
       for (let index = 1; index <= 100; index++) {
         const name = index === 1 ? parsed.base : `${parsed.name} (${index})${parsed.ext}`;
         try {
@@ -2063,7 +2232,12 @@ class CalendarStore {
           if (error.code !== 'EEXIST' && error.code !== 'EISDIR') break;
         }
       }
+      if (count === downloaded.length) failures.push(parsed.base);
     }
+    const warnings = [];
+    if (fallback && downloaded.some(copy => copy.folder === folder)) warnings.push('선택한 폴더를 쓸 수 없어 기본 다운로드 폴더에 저장했습니다.');
+    if (failures.length) warnings.push('첨부 ' + failures.length + '개를 저장하지 못했습니다. ' + failures.join(', ') + ' · 저장 폴더와 남은 공간을 확인해 주세요.');
+    if (seen.size) this.downloadWarning = warnings.join(' ') || null;
     return downloaded;
   }
 

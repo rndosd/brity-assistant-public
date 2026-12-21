@@ -16,7 +16,9 @@ test('automatic import reads down to the newest saved note', { skip: process.pla
   const inbox = path.join(root, 'inbox');
   await fs.mkdir(path.join(inbox, 'notes'), { recursive: true });
   for (const name of ['labels.json', 'list-date.ps1']) await fs.copyFile(path.join(source, name), path.join(root, name));
-  const id = n => `0_2026111800000000${String(n).padStart(2, '0')}_0`;
+  // Keep the fake list inside the automatic importer’s 30-day window.
+  const day = new Date().toISOString().slice(0,10);
+  const id = n => `0_${day.replaceAll("-", "")}00000000${String(n).padStart(2, '0')}_0`;
   // Screen 0: 10 rows, screen 1: 10 more, screen 2 holds the saved note, then older rows.
   const rows = [];
   for (let n = 1; n <= 20; n++) rows.push({ id: id(n), unread: n % 3 === 0 });
@@ -34,7 +36,7 @@ test('automatic import reads down to the newest saved note', { skip: process.pla
     function Move-NoteList { if ($script:top + 10 -ge $script:rows.Count) { return $false }; $script:top += 10; $true }
     function Get-NoteItems {
       foreach ($r in $script:rows[$script:top..([Math]::Min($script:top + 9, $script:rows.Count - 1))]) {
-        [pscustomobject]@{ id=$r[0]; text=('Title ' + $r[0] + ', Sender, 2026-11-18'); unread=$r[1]; hasFile=$false }
+        [pscustomobject]@{ id=$r[0]; text=('Title ' + $r[0] + ', Sender, ${day}'); unread=$r[1]; hasFile=$false }
       }
     }
     function Find-NoteRow { 1 }
@@ -50,7 +52,7 @@ test('automatic import reads down to the newest saved note', { skip: process.pla
     function Restore-Foreground {}
     function Find-AlternativeDetail {}
     function Read-Detail {
-      [pscustomobject]@{title=('Title ' + $t.id); sender='Sender'; datetime='2026-11-18 08:00'; body=('Body ' + $t.id); files=@()}
+      [pscustomobject]@{title=('Title ' + $t.id); sender='Sender'; datetime='${day} 08:00'; body=('Body ' + $t.id); files=@()}
     }
   `;
   const entry = path.join(root, 'collect-notes.ps1');

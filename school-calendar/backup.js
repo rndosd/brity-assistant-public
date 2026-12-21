@@ -8,6 +8,9 @@ const zlib = require('node:zlib');
 const { createReadStream } = require('node:fs');
 const { pipeline } = require('node:stream/promises');
 
+const { createHash } = require('node:crypto');
+const COPIES = 'attachment-copies.json';
+const attachmentEntry = name => /^(inbox\/files|data\/working-attachments)\//.test(name);
 const MANIFEST = 'backup.json';
 const KIND = 'school-calendar-backup';
 const MAX_ZIP_BYTES = 2 * 1024 ** 3;
@@ -90,7 +93,8 @@ function writeZip(entries, now = new Date()) {
 }
 
 // 큰 첨부는 조각 단위로 압축한다. 한도에는 파일 이름, 헤더, 마지막 디렉터리도 포함한다.
-async function writeBackupZip(entries, limit = MAX_ZIP_BYTES) {
+async function writeBackupZip(entries, limit = MAX_ZIP_BYTES, compact = false) {
+  const originals = new Map(), aliases = [];
   const zip = zipBuilder(new Date(), limit);
   let total = 0;
   if (entries.length > MAX_ENTRIES) throw new BackupLimitError('복원 가능한 파일 개수를 넘었습니다.');
@@ -98,11 +102,13 @@ async function writeBackupZip(entries, limit = MAX_ZIP_BYTES) {
     const chunks = [];
     let size = 0, packed = 0, crc = 0;
     const room = zip.remaining(entry.name);
+    const hash = compact && attachmentEntry(entry.name) ? createHash('sha256') : null;
     await pipeline(entry.path ? createReadStream(entry.path) : [entry.data], async function* checksum(input) {
       for await (const chunk of input) {
         total += chunk.length;
         size += chunk.length;
         if (total > MAX_TOTAL || size >= 2 ** 32) throw new BackupLimitError('압축 전 자료가 복원 한도를 넘었습니다. 파일 선택을 줄여 주세요.');
+        hash?.update(chunk);
         crc = zlib.crc32(chunk, crc);
         yield chunk;
       }
@@ -113,7 +119,18 @@ async function writeBackupZip(entries, limit = MAX_ZIP_BYTES) {
         chunks.push(chunk);
       }
     });
+    if (hash) {
+      const key = hash.digest('hex');
+      if (originals.has(key)) { aliases.push([entry.name, originals.get(key)]); continue; }
+      originals.set(key, entry.name);
+    }
     zip.add(entry.name, size, packed, 8, crc, chunks);
+  }
+  // Restore the same bytes into separate regular files, never as hard links.
+  if (aliases.length) {
+    const data = Buffer.from(JSON.stringify(aliases));
+    if (total + data.length > MAX_TOTAL) throw new BackupLimitError('복원 가능한 파일 용량을 넘었습니다.');
+    zip.add(COPIES, data.length, data.length, 0, zlib.crc32(data), [data]);
   }
   return zip.finish();
 }
@@ -124,7 +141,8 @@ function safeEntryName(name) {
   return parts.every(part => part && part !== '.' && part !== '..' && !/[ .]$/.test(part));
 }
 
-function readZip(buffer) {
+function readZip(buffer, verifyOnly = false) {
+  const seen = new Set(), sizes = new Map();
   const endAt = buffer.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
   if (endAt < 0 || endAt + 22 > buffer.length) throw new Error('Not a zip file');
   const count = buffer.readUInt16LE(endAt + 10);
@@ -146,6 +164,8 @@ function readZip(buffer) {
     const name = buffer.toString('utf8', at + 46, at + 46 + nameLength);
     at += 46 + nameLength + extraLength + commentLength;
     if (name.endsWith('/')) continue;
+    if (seen.has(name.toLowerCase())) throw new Error("Duplicate entry name");
+    seen.add(name.toLowerCase());
     if (!safeEntryName(name)) throw new Error('Unsafe entry name');
     if (buffer.readUInt32LE(localAt) !== 0x04034b50) throw new Error('Invalid local header');
     const start = localAt + 30 + buffer.readUInt16LE(localAt + 26) + buffer.readUInt16LE(localAt + 28);
@@ -157,8 +177,27 @@ function readZip(buffer) {
     else if (method === 8) data = zlib.inflateRawSync(packed, { maxOutputLength: Math.max(1, plainSize) });
     else throw new Error('Unsupported compression');
     if (data.length !== plainSize || zlib.crc32(data) !== crc) throw new Error('Damaged entry');
-    entries.push({ name, data });
+    sizes.set(name, plainSize);
+    entries.push({ name, data: !verifyOnly || name === MANIFEST || name === COPIES ? data : undefined });
   }
+  const index = entries.find(item => item.name === COPIES);
+  if (index) {
+    const aliases = JSON.parse(index.data);
+    const original = new Map(entries.map(item => [item.name, item]));
+    if (!Array.isArray(aliases) || entries.length + aliases.length - 1 > MAX_ENTRIES) throw new Error('Invalid attachment count');
+    entries.splice(entries.indexOf(index), 1);
+    for (const pair of aliases) {
+      if (!Array.isArray(pair) || pair.length !== 2) throw new Error('Invalid attachment reference');
+      const [name, source] = pair;
+      if (!safeEntryName(name) || !attachmentEntry(name) || !original.has(source) ||
+          !attachmentEntry(source) || seen.has(name.toLowerCase())) throw new Error('Invalid attachment reference');
+      seen.add(name.toLowerCase());
+      total += sizes.get(source);
+      if (total > MAX_TOTAL) throw new Error('Backup is too large');
+      entries.push({ name, data: original.get(source).data });
+    }
+  }
+
   return entries;
 }
 

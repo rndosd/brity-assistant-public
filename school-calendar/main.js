@@ -30,9 +30,10 @@ const { spawn } = require('node:child_process');
 const goeEdition = process.env.SCHOOL_CALENDAR_GOE === '1';
 const mcpProduct = goeEdition ? 'goe' : 'brity';
 const messenger = {
+  appName: '메신저 캘린더',
   ...(goeEdition
-    ? { name: 'GOE 메신저', fullName: 'GOE 메신저', appName: 'GOE 메신저 캘린더', supportsChats: false, noteAction: 'original' }
-    : { name: '브리티', fullName: '브리티 메신저', appName: '브리티 메신저 캘린더', supportsChats: true, noteAction: 'reply' }),
+    ? { name: 'GOE 메신저', fullName: 'GOE 메신저', editionName: 'GOE 메신저 캘린더', supportsChats: false, noteAction: 'original' }
+    : { name: '브리티', fullName: '브리티 메신저', editionName: '브리티 메신저 캘린더', supportsChats: true, noteAction: 'reply' }),
   ...MCP_IDENTITIES[mcpProduct]
 };
 const launcherName = goeEdition ? 'GOE Messenger Calendar.exe' : 'Brity Messenger Calendar.exe';
@@ -43,7 +44,7 @@ const icoPath = path.join(__dirname, 'assets', 'app.ico');
 const dataDir = demo?.dataDir || path.resolve(process.env.SCHOOL_CALENDAR_DATA_DIR || path.join(__dirname, goeEdition ? 'data-goe' : 'data'));
 const sourceCollector = goeEdition ? path.join('collector', 'goe') : 'collector';
 const defaultInbox = process.env.SCHOOL_CALENDAR_DEFAULT_INBOX_DIR || path.join(__dirname, '..', sourceCollector, 'inbox');
-if (goeEdition) app.setName(messenger.appName);
+app.setName(messenger.appName);
 const profile = path.join(dataDir, 'profile');
 fs.mkdirSync(profile, { recursive: true });
 app.setPath('userData', profile);
@@ -135,10 +136,11 @@ function userDownloads() {
 }
 
 const downloadsDir = userDownloads();
+// Shared cards and existing Windows shortcuts use distinct, stable edition names.
 const mcpShare = new McpShare(process.env.SCHOOL_CALENDAR_MCP_DIR || path.join(
   process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'),
   demo ? 'MessengerCalendar-MCP-Sample' : 'MessengerCalendar-MCP'
-), messenger.appName, mcpProduct);
+), messenger.editionName, mcpProduct);
 const chatActionToken = process.env.SCHOOL_CALENDAR_CHAT_TOKEN;
 delete process.env.SCHOOL_CALENDAR_CHAT_TOKEN;
 const allowChatSend = process.env.SCHOOL_CALENDAR_CHAT_SEND === '1' && !goeEdition;
@@ -1128,7 +1130,7 @@ function bindHandlers() {
   bind('codex-login', async () => {
     if (demo) throw new CalendarError('샘플에서는 쓸 수 없습니다.');
     const { executable } = await codexCli.codexStatus(store.settings.codexExecutable);
-    if (!executable) throw new CalendarError('이 PC에서 쓸 수 있는 Codex를 찾지 못했습니다. ‘연결 시험 및 저장’을 누르면 설치할지 묻습니다.');
+    if (!executable) throw new CalendarError('이 PC에서 쓸 수 있는 Codex를 찾지 못했습니다. ‘연결 확인 후 저장’을 누르면 설치할지 묻습니다.');
     const { closed } = await codexCli.openCodexLogin(executable);
     return { closed, loggedIn: await codexCli.loginStatus(executable) };
   });
@@ -1237,6 +1239,14 @@ function bindHandlers() {
     if (!folder || await shell.openPath(folder)) throw new CalendarError('저장 폴더를 열 수 없습니다.');
   });
   // 7단계: 백업 만들기·되돌리기, 정리 기준 새 판 고르기.
+  bind('reconnect-folder', async () => {
+    const { canceled, filePaths } = await dialog.showOpenDialog(window, {
+      title: '옮긴 수업 자료나 쪽지 첨부가 있는 폴더 고르기', properties: ['openDirectory']
+    });
+    if (canceled || !filePaths?.[0]) return { canceled: true };
+    const result = await store.reconnectFolder(filePaths[0]);
+    return { ...result, snapshot: snapshot() };
+  });
   bind('backup-sizes', () => store.backupFileSizes());
   bind('backup-create', async options => {
     const { buffer, manifest } = await store.createBackup(options);
@@ -1245,8 +1255,9 @@ function bindHandlers() {
       filters: [{ name: '백업 ZIP', extensions: ['zip'] }]
     });
     if (canceled || !filePath) return { saved: false };
-    await fs.promises.writeFile(filePath, buffer);
-    return { saved: true, file: filePath, tasks: manifest.tasks, notes: manifest.notes, missingLessons: manifest.missingLessons };
+    await require('./file-care').saveVerified(filePath, buffer);
+    return { saved: true, file: filePath, tasks: manifest.tasks, notes: manifest.notes, missingLessons: manifest.missingLessons,
+      missingAttachments: manifest.missingAttachments, missingResults: manifest.missingResults };
   });
   bind('backup-restore', async () => {
     if (collectorRun || messengerNoteRun || draining) throw new CalendarError('쪽지를 가져오거나 정리하는 중입니다. 잠시 뒤 다시 눌러 주세요.');
@@ -1263,6 +1274,9 @@ function bindHandlers() {
         const detail = [
           manifest.noteFiles === false && '쪽지 첨부파일을 제외한 백업입니다.',
           manifest.lessonFiles === false && '수업 자료 파일을 제외한 백업입니다.',
+          manifest.resultFiles === false && '업무 결과 파일을 제외한 백업입니다.',
+          manifest.missingAttachments.length && '빠진 쪽지 첨부 ' + manifest.missingAttachments.length + '개 (' + manifest.missingAttachments.slice(0, 5).join(', ') + ')',
+          manifest.missingResults.length && '빠진 업무 결과 ' + manifest.missingResults.length + '개 (' + manifest.missingResults.slice(0, 5).join(', ') + ')',
           manifest.missingLessons > 0 && '백업할 때 찾지 못한 수업 자료가 있습니다.'
         ].filter(Boolean).join(' ');
         const answer = await dialog.showMessageBox(window, { type: 'question', message: '이 ZIP으로 되돌릴까요?',
@@ -1273,7 +1287,8 @@ function bindHandlers() {
       await loadLastChatCollection();
       scheduleAutoRefresh();
       await refresh();
-      return { restored: true, safety: result.safety, aiReset: result.aiReset, snapshot: snapshot() };
+      return { restored: true, safety: result.safety, missingLessons: result.manifest.missingLessons,
+        missingAttachments: result.manifest.missingAttachments, missingResults: result.manifest.missingResults, aiReset: result.aiReset, snapshot: snapshot() };
     } finally {
       pausingCollector = false;
     }
@@ -1316,7 +1331,7 @@ function bindHandlers() {
   // 바탕 화면 바로 가기: 배포 폴더의 실행기(아이콘 있음)를 가리킨다.
   bind('shortcut-create', async () => {
     if (!launcherPath || !fs.existsSync(launcherPath)) throw new CalendarError('배포용 폴더에서 연 캘린더에서만 바로 가기를 만들 수 있습니다.');
-    const link = path.join(app.getPath('desktop'), `${messenger.appName}.lnk`);
+    const link = path.join(app.getPath('desktop'), `${messenger.editionName}.lnk`);
     const ok = shell.writeShortcutLink(link, fs.existsSync(link) ? 'replace' : 'create', {
       target: launcherPath, cwd: portableRoot, icon: icoPath, iconIndex: 0, description: messenger.appName, appUserModelId
     });
@@ -1434,7 +1449,7 @@ function bindHandlers() {
     return listWorkProjects(agent);
   });
   bind('pick-work-project', async () => {
-    if (store.settings.showExternalAiWork === false) throw new CalendarError('설정 → 에이전트에서 ‘AI 작업 메뉴·결과 보이기’를 켜 주세요.');
+    if (store.settings.showExternalAiWork === false) throw new CalendarError('설정 → AI 채팅에서 ‘AI 작업 메뉴·결과 보이기’를 켜 주세요.');
     const { canceled, filePaths } = await dialog.showOpenDialog(window, {
       title: 'AI 업무를 시작할 프로젝트 폴더', defaultPath: store.settings.workProjectFolder, properties: ['openDirectory']
     });
@@ -1446,7 +1461,7 @@ function bindHandlers() {
     return folder;
   });
   const checkWorkProject = async input => {
-    if (store.settings.showExternalAiWork === false) throw new CalendarError('설정 → 에이전트에서 ‘AI 작업 메뉴·결과 보이기’를 켜 주세요.');
+    if (store.settings.showExternalAiWork === false) throw new CalendarError('설정 → AI 채팅에서 ‘AI 작업 메뉴·결과 보이기’를 켜 주세요.');
     if (input?.agent === 'codex' && !app.getApplicationNameForProtocol('codex://threads/new')) {
       throw new CalendarError('Codex 새 채팅을 열 앱을 찾을 수 없습니다. 설정의 ‘에이전트’에서 설치 안내를 확인해 주세요.');
     }
@@ -1523,9 +1538,14 @@ function bindHandlers() {
     return chatConnection.apply(client, level, allowSend);
   });
   bind('mcp-clients-status', () => mcpClients().status());
-  bind('mcp-clients-connect', async () => {
+  bind('mcp-client-disconnect', async client => {
+    if (!['codex','claude'].includes(client)) throw new CalendarError('연결할 앱을 확인해 주세요.');
+    return mcpClients().disconnectMatching(client);
+  });
+  bind('mcp-clients-connect', async client => {
+    if (client !== undefined && !['codex','claude'].includes(client)) throw new CalendarError('연결할 앱을 확인해 주세요.');
     await mcpShare.checkBridge();
-    return mcpClients().connect();
+    return mcpClients().connect(client);
   });
   bind('agent-work-start', (id, input) => {
     if (['downloading', 'installing'].includes(update.status)) throw new CalendarError('업데이트가 끝난 뒤 AI에 맡겨 주세요.');

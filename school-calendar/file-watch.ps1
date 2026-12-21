@@ -18,6 +18,7 @@ public static class CalendarFileWatch
     private const int BufferSize = 32 * 1024;
     private const int MaxDirectories = 512;
     private const int NotifyFileName = 0x00000001;
+    private const int NotifyLastWrite = 0x00000010;
     private const int NotifyExtended = 2;
     private const int ErrorIoPending = 997;
     private const int ErrorNotifyEnumDir = 1022;
@@ -291,7 +292,7 @@ public static class CalendarFileWatch
         private static void Arm(DirectoryWatch watch)
         {
             Marshal.StructureToPtr(new NativeOverlapped(), watch.Overlapped, false);
-            if (ReadDirectoryChangesExW(watch.Handle, watch.Buffer, BufferSize, false, NotifyFileName,
+            if (ReadDirectoryChangesExW(watch.Handle, watch.Buffer, BufferSize, false, NotifyFileName | NotifyLastWrite,
                 IntPtr.Zero, watch.Overlapped, IntPtr.Zero, NotifyExtended)) return;
             int error = Marshal.GetLastWin32Error();
             if (error != ErrorIoPending) throw new Win32Exception(error);

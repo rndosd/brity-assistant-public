@@ -206,6 +206,59 @@ test('NTFS에서 기존 연결의 ID를 채우고, 관찰한 Office 교체 저�
   }
 });
 
+test('NTFS 교체 저장 기록이 이동 관찰보다 늦어도 열린 수업 목록에서 같은 문서를 연다', { skip: process.platform !== 'win32' }, async t => {
+  const { dir, make } = await lessonFixture(t);
+  const id = 'homeroom|2026-11-23|1';
+  const original = path.join(dir, '계획서.docx');
+  const saved = path.join(dir, '~WRD0012.tmp');
+  const backup = path.join(dir, '~WRL0012.tmp');
+  const folder = path.join(dir, '옮긴 자료');
+  const moved = path.join(folder, '최종 계획서.docx');
+  await fs.mkdir(folder);
+  await fs.writeFile(original, '저장 전');
+  const store = make();
+  await store.init();
+  await store.addLessonFiles(id, [original]);
+  const file = store.lessonRecord(id).files[0];
+  const key = store.lessonFileKey(file);
+  await store.startFileTracking();
+  try {
+    // 저장소 큐를 잡고 두 알림의 순서를 고정한다. 별도 시간 지연에 의존하지 않는다.
+    await store.serialize(async () => {
+      await fs.writeFile(saved, '최종 내용');
+      await fs.rename(original, backup);
+      await fs.rename(saved, original);
+      await fs.unlink(backup);
+      const replacement = await store.trackedLink(key, original, file.track);
+      assert.equal(replacement.path, original);
+      assert.notEqual(replacement.track.ino, file.track.ino);
+      await fs.rename(original, moved);
+      await fs.writeFile(original, '다른 문서');
+      const monitor = store.fileMonitor;
+      await monitor.drain();
+      const entry = monitor.entries.get(key);
+      await monitor.trackMovedFile(entry);
+      assert.equal(entry.path, moved);
+      await store.writeLessonRecord(id, { memo: '보존할 메모', files: [store.lessonFileReplacement(file, replacement)] });
+      await store.saveObservedFile(key);
+      assert.equal(store.lessonRecord(id).files[0].path, moved);
+    });
+    const result = await store.resolveLessonFile(id, 0, original, file.track);
+    assert.equal(result.path, moved);
+    assert.equal(await fs.readFile(result.path, 'utf8'), '최종 내용');
+    await assert.rejects(store.removeLessonFile(id, 0, original), /자료 연결이 바뀌었습니다/);
+    await assert.rejects(store.resolveLessonFile(id, 0, original, await fileTrack(original)), /자료 연결이 바뀌었습니다/);
+  } finally {
+    await store.stopFileTracking();
+  }
+  const again = make();
+  await again.init();
+  assert.equal(again.lessonRecord(id).memo, '보존할 메모');
+  assert.equal((await again.resolveLessonFile(id, 0, moved)).path, moved);
+  assert.equal(await fs.readFile(original, 'utf8'), '다른 문서');
+});
+
+
 for (const action of ['자세히 갱신', '자료 열기']) {
   test(`NTFS ${action}: 기존 자리에 다른 파일이 생겼어도 이동한 원본을 찾아 저장한다`, { skip: process.platform !== 'win32' }, async t => {
     const { dir, make } = await lessonFixture(t);

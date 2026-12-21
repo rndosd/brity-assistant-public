@@ -74,3 +74,17 @@ test('설치되지 않은 앱은 건너뛰고, 한쪽 실패가 다른 쪽을 �
   assert.equal(result.claude, 'added');
   assert.deepEqual(await new McpClients(target, { claude: executables.claude }, { run: cli.run }).status(), { claude: 'connected' });
 });
+
+test('앱을 지정하면 해당 앱의 기본 연결만 등록하고 현재 설치와 일치할 때만 해제한다',async()=>{
+  const cli=fakeCli();
+  const clients=new McpClients(target,executables,{run:cli.run});
+  assert.deepEqual(await clients.connect('codex'),{codex:'added'});
+  assert.equal(cli.claude.size,0);
+  assert.deepEqual(await clients.connect('claude'),{claude:'added'});
+  assert.equal(await clients.disconnectMatching('claude'),true);
+  assert.equal(cli.codex.has(target.name),true);
+  cli.codex.get(target.name).command='other.exe';
+  assert.equal(await clients.disconnectMatching('codex'),false);
+  assert.equal(cli.codex.get(target.name).command,'other.exe');
+  assert.deepEqual(await clients.connect('other'),{});
+});
